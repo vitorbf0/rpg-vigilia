@@ -302,6 +302,21 @@ async function screenshot(page, name) {
   await page.screenshot({ path: path.join(ARTIFACTS, name), fullPage: false });
 }
 
+async function scrollCreationTop(page) {
+  await page.evaluate(() => {
+    document.querySelector('.creation')?.scrollTo(0, 0);
+  });
+}
+
+async function focusNoTexto(page, texto) {
+  return page
+    .waitForFunction((esperado) => document.activeElement?.textContent === esperado, texto, {
+      timeout: 2000,
+    })
+    .then(() => true)
+    .catch(() => false);
+}
+
 /* ---------- Execução ---------- */
 
 let preview = null;
@@ -351,31 +366,135 @@ async function run() {
   await page.goto(BASE_URL, { waitUntil: 'networkidle' });
   await settleFonts(page);
 
-  // 0. Criação de personagem antes da abertura
+  // 0. Criação de personagem antes da abertura (wizard em 6 passos)
   const creationHeading = page.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' });
   check(await creationHeading.isVisible(), 'tela de criação aberta antes da mesa');
-  check((await page.getByRole('radio').count()) === 4, 'quatro classes base disponíveis');
+  const creationProgress = page.getByRole('progressbar', { name: 'Progresso da criação' });
+  check(
+    (await creationProgress.getAttribute('aria-valuenow')) === '1' &&
+      (await creationProgress.getAttribute('aria-valuetext')) === 'Passo 1 de 6 — Nome',
+    'wizard abre no passo 1 (Nome) com progresso acessível',
+  );
+  check(
+    (await page.locator('[aria-current="step"]').innerText()).includes('Nome'),
+    'etapa atual marcada com aria-current="step"',
+  );
+  check((await page.getByRole('radio').count()) === 0, 'passo 1 não antecipa as classes');
   check(await page.getByRole('complementary', { name: 'Prévia da ficha' }).isVisible(), 'prévia ao vivo visível na criação');
+  check(
+    await page.getByRole('button', { name: 'Usar Viajante (Batedor)' }).isVisible(),
+    'atalho Viajante disponível já no passo 1',
+  );
   await noHorizontalOverflow(page, 'desktop criação');
   await settleFonts(page);
   await screenshot(page, '00-desktop-criacao.png');
 
-  await page.getByRole('button', { name: 'Iniciar aventura' }).click();
+  await page.getByRole('button', { name: 'Continuar' }).click();
   const creationAlert = page.getByRole('alert');
   check(
     await creationAlert.getByText('Informe um nome de 2 a 40 caracteres.').isVisible(),
-    'validação da criação exige nome',
+    'validação do passo 1 exige nome',
   );
+
+  await page.getByRole('button', { name: 'Bruna', exact: true }).click();
+  check((await page.locator('#character-name').inputValue()) === 'Bruna', 'chip de nome sugerido preenche o campo');
+  await page.getByRole('button', { name: 'Continuar' }).click();
+  check(await focusNoTexto(page, 'Como você se apresenta?'), 'foco vai para o título do passo 2');
+
+  // Passo 2 — descrição
   check(
-    await creationAlert
-      .getByText('Distribua os seis valores do array padrão (15, 14, 13, 12, 10, 8), sem repetir.')
-      .isVisible(),
-    'validação da criação exige array padrão',
+    (await creationProgress.getAttribute('aria-valuenow')) === '2' &&
+      (await page.locator('[aria-current="step"]').innerText()).includes('Descrição'),
+    'passo 2 (Descrição) marcado no progresso',
   );
+  await page.locator('label.segmented-option', { hasText: 'Mulher' }).click();
+  await page.getByRole('button', { name: 'Usar sugestão: Cansado do porto' }).click();
   check(
-    await creationAlert.getByText('Escolha uma classe para continuar.').isVisible(),
-    'validação da criação exige classe',
+    (await page.locator('#character-appearance').inputValue()).startsWith('Olhos cinzentos'),
+    'sugestão de aparência preenche o campo',
   );
+  await page.getByRole('button', { name: 'Continuar' }).click();
+
+  // Passo 3 — origem e história
+  await page.getByRole('button', { name: 'Usar sugestão: Dívida no porto' }).click();
+  const historiaValor = await page.locator('#character-origin').inputValue();
+  check(
+    historiaValor.startsWith('Bruna chegou ao Vale da Cinza') && !historiaValor.includes('{nome}'),
+    'sugestão de história substitui {nome}',
+  );
+  await page.getByRole('button', { name: 'Continuar' }).click();
+
+  // Passo 4 — companheiro
+  await page.locator('label.segmented-option', { hasText: 'Animal' }).click();
+  await page.locator('#companion-name').fill('Corvo');
+  await page.locator('#companion-description').fill('Ave de asa marcada que pousa no ombro.');
+  await page.getByRole('button', { name: 'Continuar' }).click();
+
+  // Passo 5 — classe base e classe personalizada local
+  check(
+    (await page.locator('[aria-current="step"]').innerText()).includes('Classe'),
+    'passo 5 (Classe) marcado no progresso',
+  );
+  const classeCards = page.locator('label.class-option');
+  check((await classeCards.count()) === 4, 'quatro classes base disponíveis');
+  const primeiroCardClasse = (await classeCards.first().innerText()).toLowerCase();
+  check(
+    primeiroCardClasse.includes('forte') &&
+      primeiroCardClasse.includes('fraco') &&
+      primeiroCardClasse.includes('draft'),
+    'card de classe exibe FORTE, FRACO e draft',
+  );
+
+  await page.getByRole('button', { name: 'Crie a sua' }).click();
+  await page.locator('#custom-class-text').fill('Uma ladina que vive nas sombras, usa arco e segue rastros');
+  await page.getByRole('button', { name: 'Gerar classe' }).click();
+  const classeGerada = page.getByRole('region', { name: 'Classe personalizada gerada' });
+  check(await classeGerada.getByText('Olho da Trilha').isVisible(), 'classe personalizada gera nome próprio');
+  await page.getByRole('button', { name: 'Gerar de novo' }).click();
+  check(await classeGerada.getByText('Sombra do Cais').isVisible(), '“Gerar de novo” percorre variação de nome');
+
+  await page.locator('label.class-option', { hasText: 'Guerreiro' }).click();
+  await page.locator('label.skill-option', { hasText: 'Acrobacia' }).click();
+  await page.locator('label.skill-option', { hasText: 'Percepção' }).click();
+  check((await page.locator('.choice-count').innerText()).includes('2 de 2'), 'limite de perícias da classe respeitado');
+  await noHorizontalOverflow(page, 'desktop criação classe');
+  await scrollCreationTop(page);
+  await settleFonts(page);
+  await screenshot(page, '00b-desktop-criacao-classe.png');
+  await page.getByRole('button', { name: 'Continuar' }).click();
+
+  // Passo 6 — revisão
+  check(await focusNoTexto(page, 'Revise sua ficha'), 'foco vai para o título da revisão');
+  check(
+    (await creationProgress.getAttribute('aria-valuenow')) === '6' &&
+      (await page.locator('[aria-current="step"]').innerText()).includes('Revisão'),
+    'passo 6 (Revisão) marcado no progresso',
+  );
+  const reviewRegion = page.getByRole('region', { name: 'Revise sua ficha' });
+  check(await reviewRegion.getByText('Distribuição automática').isVisible(), 'revisão exibe distribuição automática');
+  const reviewText = await reviewRegion.innerText();
+  check(
+    reviewText.includes('Bruna') &&
+      reviewText.includes('Mulher') &&
+      reviewText.includes('Olhos cinzentos') &&
+      reviewText.includes('Bruna chegou ao Vale da Cinza') &&
+      reviewText.includes('Animal: Corvo') &&
+      reviewText.includes('Guerreiro'),
+    'revisão resume nome, gênero, aparência, história, companheiro e classe',
+  );
+  const atributosRevisao = await page
+    .locator('.attribute-select')
+    .evaluateAll((selects) => selects.map((select) => select.value));
+  check(
+    atributosRevisao.length === 6 && [...atributosRevisao].sort().join(',') === '10,12,13,14,15,8',
+    'revisão distribui o array padrão completo',
+  );
+  const desktopPreview = page.getByRole('complementary', { name: 'Prévia da ficha' });
+  check((await desktopPreview.innerText()).includes('Guerreiro · Nível 1'), 'prévia ao vivo atualiza a classe');
+  check((await desktopPreview.innerText()).includes('Corvo'), 'prévia ao vivo exibe o companheiro');
+  await scrollCreationTop(page);
+  await settleFonts(page);
+  await screenshot(page, '00c-desktop-criacao-revisao.png');
 
   await page.getByRole('button', { name: 'Usar Viajante (Batedor)' }).click();
   check(await page.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).isVisible(), 'atalho Viajante inicia a aventura');
@@ -639,14 +758,25 @@ async function run() {
   await settleFonts(mobilePage);
   await screenshot(mobilePage, '14-mobile-criacao.png');
 
-  await mobilePage.getByLabel('Nome').fill('Bruna');
+  await mobilePage.locator('#character-name').fill('Bruna');
+  await mobilePage.getByRole('button', { name: 'Continuar' }).click();
+  await mobilePage.locator('label.segmented-option', { hasText: 'Não informar' }).click();
+  await mobilePage.getByRole('button', { name: 'Continuar' }).click();
+  await mobilePage.getByRole('button', { name: 'Continuar' }).click();
+  await mobilePage.getByRole('button', { name: 'Continuar' }).click();
   await mobilePage.locator('label.class-option', { hasText: 'Guerreiro' }).click();
-  await mobilePage.getByRole('button', { name: 'Preencher em ordem' }).click();
   await mobilePage.locator('label.skill-option', { hasText: 'Acrobacia' }).click();
   await mobilePage.locator('label.skill-option', { hasText: 'Percepção' }).click();
+  await noHorizontalOverflow(mobilePage, 'mobile criação classe');
+  await mobilePage.getByRole('button', { name: 'Continuar' }).click();
+  await mobilePage.waitForTimeout(150);
   const mobilePreview = mobilePage.getByRole('complementary', { name: 'Prévia da ficha' });
   check((await mobilePreview.innerText()).includes('25/25'), 'prévia ao vivo atualiza PV no mobile');
   check((await mobilePreview.innerText()).includes('Guerreiro · Nível 1'), 'prévia ao vivo atualiza classe no mobile');
+  await noHorizontalOverflow(mobilePage, 'mobile criação revisão');
+  await scrollCreationTop(mobilePage);
+  await settleFonts(mobilePage);
+  await screenshot(mobilePage, '14b-mobile-criacao-revisao.png');
   await mobilePage.getByRole('button', { name: 'Iniciar aventura' }).click();
   check(
     await mobilePage.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).isVisible(),
