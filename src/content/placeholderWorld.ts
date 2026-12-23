@@ -8,7 +8,7 @@ export const placeholderWorldBundle = {
   mundo: {
     manifesto: {
       id: 'vale-da-cinza',
-      versao: '0.2.0',
+      versao: '0.2.1',
       titulo: 'Vale da Cinza',
       subtitulo: 'O inverno acabou. A cinza ficou.',
       idioma: 'pt-BR',
@@ -160,6 +160,8 @@ export const placeholderWorldBundle = {
         nome: 'Guerreiro',
         papel: 'Linha de frente',
         descricao: 'Resolve problemas com aço, peso e uma teimosia bem calibrada.',
+        forte: 'Aguenta golpes de frente, protege companheiros com o escudo e resolve confrontos diretos com Força.',
+        fraco: 'Pouco preparo para magia, furtividade e conversas delicadas; depende de equipamento ao alcance.',
         status: 'draft',
         mecanica: {
           atributoChave: 'for',
@@ -189,6 +191,8 @@ export const placeholderWorldBundle = {
         nome: 'Batedor',
         papel: 'Exploração e precisão',
         descricao: 'Lê pegadas, abre fechaduras e sabe quando a melhor escolha é não ser visto.',
+        forte: 'Move-se sem ser notado, lê rastros e age primeiro com Destreza e visão do terreno.',
+        fraco: 'Aguenta poucos golpes diretos e tem dificuldade em confrontos abertos contra grupos.',
         status: 'draft',
         mecanica: {
           atributoChave: 'des',
@@ -218,6 +222,8 @@ export const placeholderWorldBundle = {
         nome: 'Conjurador',
         papel: 'Arcano',
         descricao: 'Estuda o que a mina deixou para trás e paga por cada resposta com um pouco de si.',
+        forte: 'Interpreta sinais arcanos e encontra respostas onde outros só veem cinza, usando Inteligência.',
+        fraco: 'Frágil em combate corpo a corpo e depende de tempo e calma para raciocinar.',
         status: 'draft',
         mecanica: {
           atributoChave: 'int',
@@ -247,6 +253,8 @@ export const placeholderWorldBundle = {
         nome: 'Sacerdote',
         papel: 'Fé e amparo',
         descricao: 'Ouves promessas que ninguém mais quer ouvir e devolve fôlego a quem ainda pode lutar.',
+        forte: 'Sustenta a esperança do grupo, escuta promessas e resiste a pressões com Sabedoria.',
+        fraco: 'Evita mentiras e subterfúgios; em conflitos diretos, costuma demorar para agir.',
         status: 'draft',
         mecanica: {
           atributoChave: 'sab',

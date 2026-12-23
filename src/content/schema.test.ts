@@ -22,7 +22,15 @@ describe('contratos de conteúdo', () => {
     expect(mundo.manifesto.id).toBe('vale-da-cinza');
     expect(mundo.manifesto.idioma).toBe('pt-BR');
     expect(mundo.manifesto.status).toBe('placeholder');
+    expect(mundo.manifesto.versao).toBe('0.2.1');
     expect(mundo.classesBase).toHaveLength(4);
+    for (const classe of mundo.classesBase) {
+      expect(classe.status).toBe('draft');
+      expect(classe.forte.length, `${classe.id} forte`).toBeGreaterThanOrEqual(10);
+      expect(classe.forte.length, `${classe.id} forte`).toBeLessThanOrEqual(160);
+      expect(classe.fraco.length, `${classe.id} fraco`).toBeGreaterThanOrEqual(10);
+      expect(classe.fraco.length, `${classe.id} fraco`).toBeLessThanOrEqual(160);
+    }
     expect(aventuras).toHaveLength(1);
 
     assertUnique([
@@ -73,6 +81,28 @@ describe('contratos de conteúdo', () => {
     for (const id of addedIds) {
       expect(baseIds.has(id), `ID em colisão com o mundo base: ${id}`).toBe(false);
     }
+  });
+
+  it('rejeita classe sem FORTE ou FRACO e preserva a referência de versão do mundo', () => {
+    const base = placeholderWorldBundle.mundo;
+    const semForte = {
+      ...placeholderWorldBundle,
+      mundo: {
+        ...base,
+        classesBase: base.classesBase.map((classe, index) => (index === 0 ? { ...classe, forte: '' } : classe)),
+      },
+    };
+    const semFraco = {
+      ...placeholderWorldBundle,
+      mundo: {
+        ...base,
+        classesBase: base.classesBase.map((classe, index) => (index === 0 ? { ...classe, fraco: '' } : classe)),
+      },
+    };
+
+    expect(worldBundleSchema.safeParse(semForte).success).toBe(false);
+    expect(worldBundleSchema.safeParse(semFraco).success).toBe(false);
+    expect(expansionManifestSchema.parse(expansionFixture).requer.mundoVersao).toBe('>=0.1.0');
   });
 
   it('rejeita IDs e versões fora do padrão', () => {

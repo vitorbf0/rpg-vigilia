@@ -143,6 +143,10 @@ export const classOptionSchema = z.object({
   nome: z.string().min(2),
   papel: z.string().min(2),
   descricao: z.string().min(20),
+  /** Ponto forte narrativo do pacote provisório (Fase 1A.1 / Q-015). */
+  forte: z.string().trim().min(10).max(160),
+  /** Limitação narrativa do pacote provisório (Fase 1A.1 / Q-015). */
+  fraco: z.string().trim().min(10).max(160),
   status: contentStatusSchema,
   mecanica: classMechanicsSchema,
 });
