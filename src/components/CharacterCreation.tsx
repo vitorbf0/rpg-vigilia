@@ -1,15 +1,36 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  APARENCIAS_SUGERIDAS,
+  COMPANHEIRO_SUGESTOES,
+  EXEMPLOS_CLASSE_PERSONALIZADA,
+  HISTORIAS_SUGERIDAS,
+  NOMES_SUGERIDOS,
+  preencherSugestaoHistoria,
+} from '../content/creationSuggestions';
 import { placeholderWorld } from '../content/placeholderWorld';
 import {
   ARRAY_PADRAO_ATRIBUTOS,
+  COMPANHEIRO_TIPOS,
+  GENEROS_PERSONAGEM,
+  LIMITE_APARENCIA,
+  LIMITE_DESCRICAO_COMPANHEIRO,
+  LIMITE_HISTORIA,
+  LIMITE_TEXTO_CLASSE_PERSONALIZADA,
   calcularDefesa,
   calcularPvMaximo,
   criarFicha,
+  distribuirAtributosAutomaticamente,
+  gerarClassePersonalizada,
   rascunhoViajante,
   rascunhoVazio,
   validarRascunho,
+  validarTextoClassePersonalizada,
   type CampoValidacaoCriacao,
   type CharacterSheet,
+  type CompanheiroRascunho,
+  type CompanionType,
+  type ErroValidacaoCriacao,
+  type GeneroPersonagem,
   type RascunhoPersonagem,
 } from '../game/character';
 import {
@@ -23,42 +44,131 @@ import {
   type AttributeId,
   type SkillId,
 } from '../game/rules';
-import { IconAlert, IconCheck, IconD20, IconInfo, IconShieldCheck } from './Icons';
+import { IconAlert, IconCheck, IconD20, IconInfo, IconShieldCheck, IconSparkles } from './Icons';
 
 interface CharacterCreationProps {
   onComplete: (ficha: CharacterSheet) => void;
 }
 
+type PassoId = 'nome' | 'descricao' | 'origem' | 'companheiro' | 'classe' | 'revisao';
+
+interface PassoConfig {
+  id: PassoId;
+  curto: string;
+  titulo: string;
+  descricao: string;
+  campos: readonly CampoValidacaoCriacao[];
+}
+
+const PASSOS: readonly PassoConfig[] = [
+  {
+    id: 'nome',
+    curto: 'Nome',
+    titulo: 'Qual é o seu nome?',
+    descricao: 'Como o vale vai se lembrar de você quando a noite terminar.',
+    campos: ['nome'],
+  },
+  {
+    id: 'descricao',
+    curto: 'Descrição',
+    titulo: 'Como você se apresenta?',
+    descricao: 'Detalhes que ajudam o Mestre a descrever você nas cenas. A aparência é opcional.',
+    campos: ['genero', 'aparencia'],
+  },
+  {
+    id: 'origem',
+    curto: 'História',
+    titulo: 'De onde você vem?',
+    descricao: 'Comece pelo Vale da Cinza ou conte uma história de até 600 caracteres.',
+    campos: ['origem'],
+  },
+  {
+    id: 'companheiro',
+    curto: 'Companheiro',
+    titulo: 'Quem viaja com você?',
+    descricao: 'Opcional. Uma pessoa, um animal — ou ninguém: o caminho também é seu.',
+    campos: ['companheiro'],
+  },
+  {
+    id: 'classe',
+    curto: 'Classe',
+    titulo: 'Qual caminho você segue?',
+    descricao: 'Escolha um dos quatro pacotes provisórios ou crie a sua classe narrativa.',
+    campos: ['classe', 'pericias'],
+  },
+  {
+    id: 'revisao',
+    curto: 'Revisão',
+    titulo: 'Revise sua ficha',
+    descricao: 'Confira os detalhes, ajuste os atributos se quiser e comece a aventura.',
+    campos: ['nome', 'genero', 'aparencia', 'origem', 'companheiro', 'classe', 'pericias', 'atributos'],
+  },
+];
+
 const VALORES_ARRAY = [...ARRAY_PADRAO_ATRIBUTOS];
+const TOTAL_PASSOS = PASSOS.length;
 
 function primeiroNome(nome: string): string {
   const limpo = nome.trim();
   return limpo.length > 0 ? limpo[0]!.toUpperCase() : '?';
 }
 
+function rotuloGenero(genero: RascunhoPersonagem['genero']): string {
+  return GENEROS_PERSONAGEM.find((item) => item.id === genero)?.label ?? '—';
+}
+
+function montarContextoNarrativo(rascunho: RascunhoPersonagem): string {
+  const partes = [rascunho.aparencia, rascunho.origem];
+  if (rascunho.companheiro) {
+    partes.push(rascunho.companheiro.nome, rascunho.companheiro.descricao);
+  }
+  return partes.filter((parte) => parte.trim().length > 0).join(' ');
+}
+
+function rotuloCompanheiro(companheiro: CompanheiroRascunho | null): string {
+  if (!companheiro) {
+    return 'Nenhum (lobo solitário)';
+  }
+  const tipo = companheiro.tipo === 'pessoa' ? 'Pessoa' : 'Animal';
+  const nome = companheiro.nome.trim() || 'sem nome';
+  const descricao = companheiro.descricao.trim();
+  return descricao.length > 0 ? `${tipo}: ${nome} — ${descricao}` : `${tipo}: ${nome}`;
+}
+
 export function CharacterCreation({ onComplete }: CharacterCreationProps) {
   const [rascunho, setRascunho] = useState<RascunhoPersonagem>(() => rascunhoVazio());
-  const [tentouEnviar, setTentouEnviar] = useState(false);
-  const errorSummaryRef = useRef<HTMLDivElement>(null);
-  const focusSummaryRef = useRef(false);
+  const [passoIndex, setPassoIndex] = useState(0);
+  const [errosPasso, setErrosPasso] = useState<ErroValidacaoCriacao[]>([]);
+  const [ajusteManualAtributos, setAjusteManualAtributos] = useState(false);
+  const [modoPersonalizada, setModoPersonalizada] = useState(false);
+  const [textoClassePersonalizada, setTextoClassePersonalizada] = useState('');
+  const [variacaoClassePersonalizada, setVariacaoClassePersonalizada] = useState(0);
 
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const errorSummaryRef = useRef<HTMLDivElement>(null);
+  const focarTituloRef = useRef(false);
+  const focarErroRef = useRef(false);
+
+  const passo = PASSOS[passoIndex]!;
   const classes = placeholderWorld.classesBase;
   const itensPorId = new Map(placeholderWorld.itens.map((item) => [item.id, item]));
   const classeSelecionada = classes.find((classe) => classe.id === rascunho.classeId) ?? null;
+  const classePersonalizada = rascunho.classePersonalizada;
+  const exibirPacote = classeSelecionada !== null && (!modoPersonalizada || classePersonalizada !== null);
 
-  const erros = tentouEnviar ? validarRascunho(rascunho, classes) : [];
-  const errosPorCampo = new Map<CampoValidacaoCriacao, string>();
-  for (const erro of erros) {
-    if (!errosPorCampo.has(erro.campo)) {
-      errosPorCampo.set(erro.campo, erro.mensagem);
+  useEffect(() => {
+    if (focarTituloRef.current) {
+      focarTituloRef.current = false;
+      headingRef.current?.focus();
     }
-  }
+  }, [passoIndex]);
 
-  const erroNome = errosPorCampo.get('nome');
-  const erroOrigem = errosPorCampo.get('origem');
-  const erroClasse = errosPorCampo.get('classe');
-  const erroAtributos = errosPorCampo.get('atributos');
-  const erroPericias = errosPorCampo.get('pericias');
+  useEffect(() => {
+    if (focarErroRef.current && errosPasso.length > 0) {
+      focarErroRef.current = false;
+      errorSummaryRef.current?.focus();
+    }
+  }, [errosPasso]);
 
   const modificadores = Object.fromEntries(
     ATRIBUTOS.map((atributo) => {
@@ -79,7 +189,7 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
   const proficiencia = proficienciaParaNivel(1);
 
   const periciasTreinadas = new Set<SkillId>([
-    ...(classeSelecionada?.mecanica.periciasObrigatorias ?? []),
+    ...(exibirPacote ? classeSelecionada.mecanica.periciasObrigatorias : []),
     ...rascunho.periciasEscolhidas,
   ]);
 
@@ -95,47 +205,171 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
     }),
   ) as Record<SkillId, number | null>;
 
-  const valoresUsados = new Map<number, AttributeId>();
-  for (const atributo of ATRIBUTOS) {
-    const valor = rascunho.atributos[atributo.id];
-    if (valor !== null) {
-      valoresUsados.set(valor, atributo.id);
-    }
-  }
-
   const escolhasNecessarias = classeSelecionada?.mecanica.escolhaPericias.quantidade ?? 0;
   const escolhasCompletas =
     classeSelecionada !== null && rascunho.periciasEscolhidas.length === escolhasNecessarias;
 
-  useEffect(() => {
-    if (!tentouEnviar || erros.length === 0 || !focusSummaryRef.current) {
+  const temErro = (campo: CampoValidacaoCriacao) => errosPasso.some((erro) => erro.campo === campo);
+  const descritoPor = (campo: CampoValidacaoCriacao, hintId: string) =>
+    temErro(campo) ? 'creation-step-errors' : hintId;
+
+  function limparErrosCampos(...campos: CampoValidacaoCriacao[]) {
+    setErrosPasso((atuais) =>
+      atuais.length === 0 ? atuais : atuais.filter((erro) => !campos.includes(erro.campo)),
+    );
+  }
+
+  function errosDoPasso(passoId: PassoId): ErroValidacaoCriacao[] {
+    if (passoId === 'classe' && modoPersonalizada && !rascunho.classePersonalizada) {
+      return [{ campo: 'classe', mensagem: 'Descreva sua classe e clique em “Gerar classe” para continuar.' }];
+    }
+    const todos = validarRascunho(rascunho, classes);
+    if (passoId === 'revisao') {
+      return todos;
+    }
+    const config = PASSOS.find((item) => item.id === passoId)!;
+    return todos.filter((erro) => config.campos.includes(erro.campo));
+  }
+
+  function avancarPara(indice: number) {
+    focarTituloRef.current = true;
+    setErrosPasso([]);
+    setPassoIndex(indice);
+  }
+
+  function tentarContinuar() {
+    const erros = errosDoPasso(passo.id);
+    if (erros.length > 0) {
+      focarErroRef.current = true;
+      setErrosPasso(erros);
       return;
     }
-    focusSummaryRef.current = false;
-    errorSummaryRef.current?.focus();
-  }, [tentouEnviar, erros.length]);
+    if (passo.id === 'classe' && classeSelecionada && !ajusteManualAtributos) {
+      const atributos = distribuirAtributosAutomaticamente(classeSelecionada, montarContextoNarrativo(rascunho));
+      setRascunho((atual) => ({ ...atual, atributos }));
+    }
+    avancarPara(passoIndex + 1);
+  }
 
-  function selecionarClasse(classeId: string) {
+  function voltar() {
+    if (passoIndex === 0) {
+      return;
+    }
+    avancarPara(passoIndex - 1);
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (passo.id !== 'revisao') {
+      tentarContinuar();
+      return;
+    }
+    const validacao = validarRascunho(rascunho, classes);
+    if (validacao.length > 0) {
+      focarErroRef.current = true;
+      setErrosPasso(validacao);
+      return;
+    }
+    onComplete(criarFicha(rascunho, placeholderWorld));
+  }
+
+  function atualizarNome(nome: string) {
+    setRascunho((atual) => ({ ...atual, nome }));
+    limparErrosCampos('nome');
+  }
+
+  function atualizarGenero(genero: GeneroPersonagem) {
+    setRascunho((atual) => ({ ...atual, genero }));
+    limparErrosCampos('genero');
+  }
+
+  function atualizarAparencia(aparencia: string) {
+    setRascunho((atual) => ({ ...atual, aparencia }));
+    limparErrosCampos('aparencia');
+  }
+
+  function atualizarOrigem(origem: string) {
+    setRascunho((atual) => ({ ...atual, origem }));
+    limparErrosCampos('origem');
+  }
+
+  function selecionarSemCompanheiro() {
+    setRascunho((atual) => ({ ...atual, companheiro: null }));
+    limparErrosCampos('companheiro');
+  }
+
+  function selecionarTipoCompanheiro(tipo: CompanionType) {
+    setRascunho((atual) => ({
+      ...atual,
+      companheiro: {
+        tipo,
+        nome: atual.companheiro?.nome ?? '',
+        descricao: atual.companheiro?.descricao ?? '',
+      },
+    }));
+    limparErrosCampos('companheiro');
+  }
+
+  function atualizarCompanheiro(campo: 'nome' | 'descricao', valor: string) {
+    setRascunho((atual) => {
+      if (!atual.companheiro) {
+        return atual;
+      }
+      return { ...atual, companheiro: { ...atual.companheiro, [campo]: valor } };
+    });
+    limparErrosCampos('companheiro');
+  }
+
+  function selecionarClasseBase(classeId: string) {
+    setModoPersonalizada(false);
+    setAjusteManualAtributos(false);
     setRascunho((atual) => ({
       ...atual,
       classeId,
+      classePersonalizada: null,
       periciasEscolhidas: [],
     }));
+    limparErrosCampos('classe', 'pericias');
   }
 
-  function selecionarAtributo(atributoId: AttributeId, bruto: string) {
-    const valor = bruto === '' ? null : Number(bruto);
+  function ativarClassePersonalizada() {
+    if (modoPersonalizada) {
+      return;
+    }
+    setModoPersonalizada(true);
+    setAjusteManualAtributos(false);
     setRascunho((atual) => ({
       ...atual,
-      atributos: { ...atual.atributos, [atributoId]: valor },
+      classeId: '',
+      classePersonalizada: null,
+      periciasEscolhidas: [],
     }));
+    setErrosPasso([]);
   }
 
-  function preencherArrayEmOrdem() {
-    setRascunho((atual) => ({
-      ...atual,
-      atributos: { for: 15, des: 14, con: 13, int: 12, sab: 10, car: 8 },
-    }));
+  function gerarClasse(regenerar: boolean) {
+    const erro = validarTextoClassePersonalizada(textoClassePersonalizada);
+    if (erro) {
+      focarErroRef.current = true;
+      setErrosPasso([{ campo: 'classe', mensagem: erro }]);
+      return;
+    }
+    const variacao = regenerar ? variacaoClassePersonalizada + 1 : variacaoClassePersonalizada;
+    const gerada = gerarClassePersonalizada(textoClassePersonalizada, classes, variacao);
+    setVariacaoClassePersonalizada(variacao);
+    setModoPersonalizada(true);
+    setAjusteManualAtributos(false);
+    setRascunho((atual) => {
+      const mesmoPacote =
+        atual.classePersonalizada?.pacoteId === gerada.pacoteId && atual.classeId === gerada.pacoteId;
+      return {
+        ...atual,
+        classeId: gerada.pacoteId,
+        classePersonalizada: gerada,
+        periciasEscolhidas: mesmoPacote ? atual.periciasEscolhidas : [],
+      };
+    });
+    setErrosPasso([]);
   }
 
   function alternarPericia(periciaId: SkillId) {
@@ -157,17 +391,39 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
         periciasEscolhidas: [...atual.periciasEscolhidas, periciaId],
       };
     });
+    limparErrosCampos('pericias');
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const validacao = validarRascunho(rascunho, classes);
-    if (validacao.length > 0) {
-      setTentouEnviar(true);
-      focusSummaryRef.current = true;
+  function selecionarAtributoManual(atributoId: AttributeId, bruto: string) {
+    if (bruto === '') {
       return;
     }
-    onComplete(criarFicha(rascunho, placeholderWorld));
+    const valor = Number(bruto);
+    if (Number.isNaN(valor)) {
+      return;
+    }
+    setAjusteManualAtributos(true);
+    setRascunho((atual) => {
+      const atributos = { ...atual.atributos };
+      const dono = ATRIBUTOS.find((item) => item.id !== atributoId && atributos[item.id] === valor)?.id;
+      const anterior = atributos[atributoId];
+      atributos[atributoId] = valor;
+      if (dono && anterior !== null) {
+        atributos[dono] = anterior;
+      }
+      return { ...atual, atributos };
+    });
+    limparErrosCampos('atributos');
+  }
+
+  function restaurarDistribuicaoAutomatica() {
+    if (!classeSelecionada) {
+      return;
+    }
+    const atributos = distribuirAtributosAutomaticamente(classeSelecionada, montarContextoNarrativo(rascunho));
+    setRascunho((atual) => ({ ...atual, atributos }));
+    setAjusteManualAtributos(false);
+    limparErrosCampos('atributos');
   }
 
   function usarViajante() {
@@ -176,7 +432,19 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
 
   const nomeExibido = rascunho.nome.trim() || 'Seu nome';
   const origemExibida = rascunho.origem.trim() || 'Origem a definir';
-  const nomeClasse = classeSelecionada ? `${classeSelecionada.nome} · Nível 1` : 'Classe a escolher';
+  const nomeClasseExibido = classePersonalizada
+    ? `${classePersonalizada.nome} · Nível 1`
+    : classeSelecionada
+      ? `${classeSelecionada.nome} · Nível 1`
+      : 'Classe a escolher';
+
+  const sugestoesCompanheiro = rascunho.companheiro
+    ? COMPANHEIRO_SUGESTOES[rascunho.companheiro.tipo]
+    : null;
+  const treinadasRotulos = PERICIAS.filter((pericia) => periciasTreinadas.has(pericia.id)).map(
+    (pericia) => pericia.label,
+  );
+  const progresso = Math.round(((passoIndex + 1) / TOTAL_PASSOS) * 100);
 
   return (
     <main className="creation" aria-label="Criação de personagem">
@@ -186,8 +454,8 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
             <p className="creation-kicker">Abertura da campanha</p>
             <h1 className="creation-title">Quem chega à Taberna do Corvo Torto?</h1>
             <p className="creation-lead">
-              Monte sua ficha antes de empurrar a porta. A classe define seu preparo; os atributos e as
-              perícias decidem o que você consegue fazer quando a noite aperta.
+              Monte sua ficha em seis passos antes de empurrar a porta. A classe define seu preparo; a
+              história e os detalhes ajudam o Mestre a dar rosto a quem entra na cena.
             </p>
             <div className="creation-tags">
               <span className="soft-tag">{placeholderWorld.manifesto.titulo}</span>
@@ -220,439 +488,791 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
 
         <div className="creation-layout">
           <form className="creation-form" aria-label="Criação de personagem" onSubmit={handleSubmit} noValidate>
-            <section className="creation-section" aria-labelledby="creation-identity-title">
-              <header className="creation-section-head">
-                <span className="creation-step" aria-hidden="true">
-                  1
-                </span>
-                <div>
-                  <h2 id="creation-identity-title">Quem você é</h2>
-                  <p>Como o vale vai se lembrar de você quando a noite terminar.</p>
-                </div>
-              </header>
-
-              <div className="folio-fields">
-                <div className="folio-field">
-                  <label htmlFor="character-name">Nome</label>
-                  <input
-                    id="character-name"
-                    type="text"
-                    className={`folio-input ${erroNome ? 'has-error' : ''}`}
-                    value={rascunho.nome}
-                    onChange={(event) =>
-                      setRascunho((atual) => ({ ...atual, nome: event.target.value }))
-                    }
-                    placeholder="Ex.: Viajante"
-                    maxLength={40}
-                    autoComplete="off"
-                    aria-invalid={erroNome ? true : undefined}
-                    aria-describedby={erroNome ? 'erro-nome' : 'hint-nome'}
-                  />
-                  <p className="field-hint" id="hint-nome">
-                    2 a 40 caracteres. É o nome que o Mestre usará na crônica.
-                  </p>
-                  {erroNome && (
-                    <p className="field-error" id="erro-nome">
-                      {erroNome}
-                    </p>
-                  )}
-                </div>
-
-                <div className="folio-field">
-                  <label htmlFor="character-origin">Origem</label>
-                  <input
-                    id="character-origin"
-                    type="text"
-                    className={`folio-input ${erroOrigem ? 'has-error' : ''}`}
-                    value={rascunho.origem}
-                    onChange={(event) =>
-                      setRascunho((atual) => ({ ...atual, origem: event.target.value }))
-                    }
-                    placeholder="Ex.: Vale da Cinza"
-                    maxLength={60}
-                    autoComplete="off"
-                    aria-invalid={erroOrigem ? true : undefined}
-                    aria-describedby={erroOrigem ? 'erro-origem' : 'hint-origem'}
-                  />
-                  <p className="field-hint" id="hint-origem">
-                    De onde você vem antes de cruzar a porta da taberna.
-                  </p>
-                  {erroOrigem && (
-                    <p className="field-error" id="erro-origem">
-                      {erroOrigem}
-                    </p>
-                  )}
-                </div>
+            <div className="wizard-progress">
+              <div className="wizard-progress-top">
+                <p className="wizard-progress-label">
+                  Passo {passoIndex + 1} de {TOTAL_PASSOS} — {passo.curto}
+                </p>
+                <span className="wizard-progress-percent">{progresso}%</span>
               </div>
-            </section>
+              <div
+                className="wizard-progress-track"
+                role="progressbar"
+                aria-label="Progresso da criação"
+                aria-valuemin={1}
+                aria-valuemax={TOTAL_PASSOS}
+                aria-valuenow={passoIndex + 1}
+                aria-valuetext={`Passo ${passoIndex + 1} de ${TOTAL_PASSOS} — ${passo.curto}`}
+              >
+                <span className="wizard-progress-fill" style={{ width: `${progresso}%` }} />
+              </div>
+              <ol className="wizard-steps" aria-label="Etapas da criação">
+                {PASSOS.map((item, index) => {
+                  const atual = index === passoIndex;
+                  const concluido = index < passoIndex;
+                  return (
+                    <li
+                      key={item.id}
+                      className={`wizard-step ${atual ? 'is-current' : ''} ${concluido ? 'is-done' : ''}`}
+                      aria-current={atual ? 'step' : undefined}
+                    >
+                      <span className="wizard-step-index" aria-hidden="true">
+                        {concluido ? <IconCheck /> : index + 1}
+                      </span>
+                      <span className="wizard-step-name">{item.curto}</span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
 
-            <section className="creation-section" id="creation-classe" aria-labelledby="creation-class-title">
+            <section
+              className="creation-section wizard-panel"
+              role={passo.id === 'revisao' ? 'region' : undefined}
+              aria-labelledby={`creation-${passo.id}-title`}
+            >
               <header className="creation-section-head">
                 <span className="creation-step" aria-hidden="true">
-                  2
+                  {passoIndex + 1}
                 </span>
                 <div>
-                  <h2 id="creation-class-title">Escolha seu caminho</h2>
-                  <p>Quatro pacotes provisórios de nível 1. Cada um abre um jeito diferente de entrar na cena.</p>
+                  <h2 id={`creation-${passo.id}-title`} ref={headingRef} tabIndex={-1}>
+                    {passo.titulo}
+                  </h2>
+                  <p>{passo.descricao}</p>
                 </div>
               </header>
 
-              <fieldset className="class-fieldset">
-                <legend className="sr-only">Classe</legend>
-                <div className="class-grid">
-                  {classes.map((classe) => {
-                    const selecionada = rascunho.classeId === classe.id;
-                    const atributoChave = atributoDef(classe.mecanica.atributoChave);
-                    return (
+              {passo.id === 'nome' && (
+                <div className="wizard-step-body">
+                  <div className="folio-field">
+                    <label htmlFor="character-name">Nome</label>
+                    <input
+                      id="character-name"
+                      type="text"
+                      className={`folio-input ${temErro('nome') ? 'has-error' : ''}`}
+                      value={rascunho.nome}
+                      onChange={(event) => atualizarNome(event.target.value)}
+                      placeholder="Ex.: Viajante"
+                      maxLength={40}
+                      autoComplete="off"
+                      aria-invalid={temErro('nome') ? true : undefined}
+                      aria-describedby={descritoPor('nome', 'hint-nome')}
+                    />
+                    <p className="field-hint" id="hint-nome">
+                      2 a 40 caracteres. É o nome que o Mestre usará na crônica.
+                    </p>
+                  </div>
+
+                  <div className="choice-chips" role="group" aria-label="Nomes sugeridos">
+                    <span className="choice-chips-label">Sugestões:</span>
+                    {NOMES_SUGERIDOS.map((nome) => (
+                      <button
+                        key={nome}
+                        type="button"
+                        className={`chip-suggestion ${rascunho.nome.trim() === nome ? 'is-selected' : ''}`}
+                        onClick={() => atualizarNome(nome)}
+                      >
+                        {nome}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {passo.id === 'descricao' && (
+                <div className="wizard-step-body">
+                  <fieldset className="segmented-fieldset">
+                    <legend>Gênero</legend>
+                    <div className="segmented-options">
+                      {GENEROS_PERSONAGEM.map((genero) => {
+                        const selecionado = rascunho.genero === genero.id;
+                        return (
+                          <label
+                            key={genero.id}
+                            className={`segmented-option ${selecionado ? 'is-selected' : ''}`}
+                          >
+                            <input
+                              type="radio"
+                              name="genero"
+                              value={genero.id}
+                              checked={selecionado}
+                              onChange={() => atualizarGenero(genero.id)}
+                              className="segmented-input"
+                            />
+                            <span>{genero.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <p className="field-hint">Escolha como prefere se apresentar; “Não informar” é válido.</p>
+                  </fieldset>
+
+                  <div className="folio-field">
+                    <label htmlFor="character-appearance">Aparência</label>
+                    <textarea
+                      id="character-appearance"
+                      className={`folio-input folio-textarea ${temErro('aparencia') ? 'has-error' : ''}`}
+                      value={rascunho.aparencia}
+                      onChange={(event) => atualizarAparencia(event.target.value)}
+                      maxLength={LIMITE_APARENCIA}
+                      rows={4}
+                      placeholder="Ex.: Olhos cinzentos, casaco de lã gasto e o hábito de observar a porta."
+                      aria-invalid={temErro('aparencia') ? true : undefined}
+                      aria-describedby={descritoPor('aparencia', 'hint-aparencia')}
+                    />
+                    <div className="field-meta">
+                      <p className="field-hint" id="hint-aparencia">
+                        Opcional. O que alguém nota primeiro ao ver você.
+                      </p>
+                      <span className="char-counter" aria-hidden="true">
+                        {rascunho.aparencia.length}/{LIMITE_APARENCIA}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="suggestion-grid" role="group" aria-label="Sugestões de aparência">
+                    {APARENCIAS_SUGERIDAS.map((sugestao) => (
+                      <button
+                        key={sugestao.id}
+                        type="button"
+                        className="suggestion-card"
+                        aria-label={`Usar sugestão: ${sugestao.rotulo}`}
+                        onClick={() => atualizarAparencia(sugestao.texto)}
+                      >
+                        <span className="suggestion-card-kicker">Experimente</span>
+                        <span className="suggestion-card-title">{sugestao.rotulo}</span>
+                        <span className="suggestion-card-text">{sugestao.texto}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {passo.id === 'origem' && (
+                <div className="wizard-step-body">
+                  <div className="folio-field">
+                    <label htmlFor="character-origin">Origem e história</label>
+                    <textarea
+                      id="character-origin"
+                      className={`folio-input folio-textarea ${temErro('origem') ? 'has-error' : ''}`}
+                      value={rascunho.origem}
+                      onChange={(event) => atualizarOrigem(event.target.value)}
+                      maxLength={LIMITE_HISTORIA}
+                      rows={6}
+                      placeholder="Ex.: De onde você vem antes de cruzar a porta da taberna."
+                      autoComplete="off"
+                      aria-invalid={temErro('origem') ? true : undefined}
+                      aria-describedby={descritoPor('origem', 'hint-origem')}
+                    />
+                    <div className="field-meta">
+                      <p className="field-hint" id="hint-origem">
+                        Você pode manter o padrão ou escrever até 600 caracteres.
+                      </p>
+                      <span className="char-counter" aria-hidden="true">
+                        {rascunho.origem.length}/{LIMITE_HISTORIA}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="suggestion-grid" role="group" aria-label="Sugestões de história">
+                    {HISTORIAS_SUGERIDAS.map((sugestao) => (
+                      <button
+                        key={sugestao.id}
+                        type="button"
+                        className="suggestion-card"
+                        aria-label={`Usar sugestão: ${sugestao.rotulo}`}
+                        onClick={() =>
+                          atualizarOrigem(preencherSugestaoHistoria(sugestao.texto, rascunho.nome))
+                        }
+                      >
+                        <span className="suggestion-card-kicker">Sugestão</span>
+                        <span className="suggestion-card-title">{sugestao.rotulo}</span>
+                        <span className="suggestion-card-text">
+                          {preencherSugestaoHistoria(sugestao.texto, rascunho.nome)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {passo.id === 'companheiro' && (
+                <div className="wizard-step-body">
+                  <fieldset className="segmented-fieldset">
+                    <legend>Companheiro de viagem</legend>
+                    <div className="segmented-options segmented-options-wide">
                       <label
-                        key={classe.id}
-                        className={`class-option ${selecionada ? 'is-selected' : ''}`}
+                        className={`segmented-option ${rascunho.companheiro === null ? 'is-selected' : ''}`}
                       >
                         <input
                           type="radio"
-                          name="classe"
-                          value={classe.id}
-                          checked={selecionada}
-                          onChange={() => selecionarClasse(classe.id)}
-                          className="class-input"
-                          aria-label={`${classe.nome} — ${classe.papel}`}
+                          name="companheiro"
+                          value="nenhum"
+                          checked={rascunho.companheiro === null}
+                          onChange={selecionarSemCompanheiro}
+                          className="segmented-input"
                         />
-                        <span className="class-option-top">
-                          <span className="class-option-name">{classe.nome}</span>
-                          <span className="class-option-mark" aria-hidden="true">
-                            {selecionada && <IconCheck />}
-                          </span>
-                        </span>
-                        <span className="class-option-role">{classe.papel}</span>
-                        <span className="class-option-desc">{classe.descricao}</span>
-                        <span className="class-option-meta">
-                          <span>{atributoChave.short} como chave</span>
-                          <span>PV {classe.mecanica.pvInicial}</span>
-                          <span>Defesa {classe.mecanica.defesaBase}</span>
-                        </span>
+                        <span>Nenhum (lobo solitário)</span>
                       </label>
-                    );
-                  })}
-                </div>
-              </fieldset>
-
-              {classeSelecionada && (
-                <div className="class-reveal">
-                  <div className="class-facts">
-                    <div>
-                      <span>Atributo-chave</span>
-                      <strong>
-                        {atributoDef(classeSelecionada.mecanica.atributoChave).label} (
-                        {atributoDef(classeSelecionada.mecanica.atributoChave).short})
-                      </strong>
-                    </div>
-                    <div>
-                      <span>PV inicial</span>
-                      <strong>{classeSelecionada.mecanica.pvInicial}</strong>
-                    </div>
-                    <div>
-                      <span>PV por nível</span>
-                      <strong>+{classeSelecionada.mecanica.pvPorNivel}</strong>
-                    </div>
-                    <div>
-                      <span>Defesa base</span>
-                      <strong>{classeSelecionada.mecanica.defesaBase}</strong>
-                    </div>
-                  </div>
-                  <p className="class-draft-note">
-                    <IconInfo aria-hidden="true" />
-                    <span>
-                      Pacote provisório de nível 1 (draft). As habilidades de classe ainda são descritivas e
-                      não têm efeito mecânico nesta subfase.
-                    </span>
-                  </p>
-                </div>
-              )}
-
-              {erroClasse && (
-                <p className="field-error" id="erro-classe">
-                  {erroClasse}
-                </p>
-              )}
-            </section>
-
-            <section className="creation-section" id="creation-atributos" aria-labelledby="creation-attrs-title">
-              <header className="creation-section-head">
-                <span className="creation-step" aria-hidden="true">
-                  3
-                </span>
-                <div>
-                  <h2 id="creation-attrs-title">Distribua seus atributos</h2>
-                  <p>Use cada valor do array uma única vez. O modificador aparece ao lado enquanto você escolhe.</p>
-                </div>
-              </header>
-
-              <div className="array-toolbar">
-                <p className="array-note">
-                  Array padrão: <strong>15, 14, 13, 12, 10, 8</strong>
-                  <span className="array-formula">modificador = floor((valor − 10) / 2)</span>
-                </p>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={preencherArrayEmOrdem}>
-                  Preencher em ordem
-                </button>
-              </div>
-
-              <div className="attribute-grid">
-                {ATRIBUTOS.map((atributo) => {
-                  const valor = rascunho.atributos[atributo.id];
-                  const modificador = modificadores[atributo.id];
-                  const ehChave = classeSelecionada?.mecanica.atributoChave === atributo.id;
-                  return (
-                    <div
-                      className={`attribute-row ${ehChave ? 'is-key' : ''}`}
-                      key={atributo.id}
-                    >
-                      <label htmlFor={`attr-${atributo.id}`} className="attribute-label">
-                        <span className="attribute-name">{atributo.label}</span>
-                        <span className="attribute-short" aria-hidden="true">
-                          {atributo.short}
-                        </span>
-                      </label>
-                      <div className="attribute-control">
-                        <select
-                          id={`attr-${atributo.id}`}
-                          className="attribute-select"
-                          aria-label={atributo.label}
-                          value={valor === null ? '' : String(valor)}
-                          onChange={(event) => selecionarAtributo(atributo.id, event.target.value)}
-                        >
-                          <option value="">—</option>
-                          {VALORES_ARRAY.map((opcao) => {
-                            const dono = valoresUsados.get(opcao);
-                            const usadoPorOutro = dono !== undefined && dono !== atributo.id;
-                            return (
-                              <option key={opcao} value={String(opcao)} disabled={usadoPorOutro}>
-                                {opcao}
-                              </option>
-                            );
-                          })}
-                        </select>
-                        <span
-                          className={`attribute-mod ${
-                            modificador === null ? 'is-empty' : modificador < 0 ? 'is-negative' : ''
-                          }`}
-                          aria-label={
-                            modificador === null
-                              ? 'Modificador a definir'
-                              : `Modificador ${formatarModificador(modificador)}`
-                          }
-                        >
-                          {modificador === null ? '—' : formatarModificador(modificador)}
-                        </span>
-                      </div>
-                      {ehChave && <span className="attribute-key">atributo-chave</span>}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {erroAtributos && (
-                <p className="field-error" id="erro-atributos">
-                  {erroAtributos}
-                </p>
-              )}
-            </section>
-
-            <section className="creation-section" id="creation-pericias" aria-labelledby="creation-skills-title">
-              <header className="creation-section-head">
-                <span className="creation-step" aria-hidden="true">
-                  4
-                </span>
-                <div>
-                  <h2 id="creation-skills-title">Escolha suas perícias</h2>
-                  <p>A classe traz duas perícias obrigatórias; você completa as quatro treinadas do nível 1.</p>
-                </div>
-              </header>
-
-              {!classeSelecionada ? (
-                <p className="section-empty">
-                  <IconInfo aria-hidden="true" />
-                  <span>Escolha uma classe acima para ver as perícias obrigatórias e as opções.</span>
-                </p>
-              ) : (
-                <div className="skills-builder">
-                  <div className="skill-fixed">
-                    <span className="skill-group-label">Sempre treinadas</span>
-                    <ul className="fixed-skill-list">
-                      {classeSelecionada.mecanica.periciasObrigatorias.map((periciaId) => {
-                        const pericia = periciaDef(periciaId);
-                        const atributo = atributoDef(pericia.attribute);
-                        return (
-                          <li key={periciaId}>
-                            <span className="fixed-check" aria-hidden="true">
-                              <IconCheck />
-                            </span>
-                            <span className="fixed-skill-name">{pericia.label}</span>
-                            <span className="fixed-skill-attr" aria-hidden="true">
-                              {atributo.short}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-
-                  <div className="skill-choice">
-                    <div className="skill-choice-head">
-                      <span className="skill-group-label">
-                        Escolha {escolhasNecessarias} entre as opções
-                      </span>
-                      <span className={`choice-count ${escolhasCompletas ? 'is-complete' : ''}`}>
-                        {rascunho.periciasEscolhidas.length} de {escolhasNecessarias} escolhidas
-                      </span>
-                    </div>
-                    <div
-                      className="skill-options"
-                      role="group"
-                      aria-label={`Perícias opcionais de ${classeSelecionada.nome}`}
-                    >
-                      {classeSelecionada.mecanica.escolhaPericias.opcoes.map((periciaId) => {
-                        const pericia = periciaDef(periciaId);
-                        const atributo = atributoDef(pericia.attribute);
-                        const marcada = rascunho.periciasEscolhidas.includes(periciaId);
-                        const bloqueada =
-                          !marcada && rascunho.periciasEscolhidas.length >= escolhasNecessarias;
+                      {COMPANHEIRO_TIPOS.map((tipo) => {
+                        const selecionado = rascunho.companheiro?.tipo === tipo.id;
                         return (
                           <label
-                            key={periciaId}
-                            className={`skill-option ${marcada ? 'is-checked' : ''} ${
-                              bloqueada ? 'is-disabled' : ''
-                            }`}
+                            key={tipo.id}
+                            className={`segmented-option ${selecionado ? 'is-selected' : ''}`}
                           >
                             <input
-                              type="checkbox"
-                              name="pericias-opcionais"
-                              value={periciaId}
-                              checked={marcada}
-                              disabled={bloqueada}
-                              onChange={() => alternarPericia(periciaId)}
-                              className="skill-input"
-                              aria-label={`${pericia.label} (${atributo.short})`}
+                              type="radio"
+                              name="companheiro"
+                              value={tipo.id}
+                              checked={selecionado}
+                              onChange={() => selecionarTipoCompanheiro(tipo.id)}
+                              className="segmented-input"
                             />
-                            <span className="skill-check" aria-hidden="true">
-                              {marcada && <IconCheck />}
+                            <span>{tipo.label}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+
+                  {rascunho.companheiro && sugestoesCompanheiro && (
+                    <div className="folio-fields folio-fields-single">
+                      <div className="folio-field">
+                        <label htmlFor="companion-name">Nome do companheiro</label>
+                        <input
+                          id="companion-name"
+                          type="text"
+                          className={`folio-input ${temErro('companheiro') ? 'has-error' : ''}`}
+                          value={rascunho.companheiro.nome}
+                          onChange={(event) => atualizarCompanheiro('nome', event.target.value)}
+                          placeholder={sugestoesCompanheiro.placeholderNome}
+                          maxLength={40}
+                          autoComplete="off"
+                          aria-invalid={temErro('companheiro') ? true : undefined}
+                          aria-describedby={descritoPor('companheiro', 'hint-companheiro')}
+                        />
+                      </div>
+                      <div className="folio-field">
+                        <label htmlFor="companion-description">Descrição do companheiro</label>
+                        <textarea
+                          id="companion-description"
+                          className="folio-input folio-textarea"
+                          value={rascunho.companheiro.descricao}
+                          onChange={(event) => atualizarCompanheiro('descricao', event.target.value)}
+                          placeholder={sugestoesCompanheiro.placeholderDescricao}
+                          maxLength={LIMITE_DESCRICAO_COMPANHEIRO}
+                          rows={3}
+                        />
+                        <div className="field-meta">
+                          <p className="field-hint" id="hint-companheiro">
+                            Opcional. Como ele se parece e por que viaja com você.
+                          </p>
+                          <span className="char-counter" aria-hidden="true">
+                            {rascunho.companheiro.descricao.length}/{LIMITE_DESCRICAO_COMPANHEIRO}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {passo.id === 'classe' && (
+                <div className="wizard-step-body">
+                  <fieldset className="class-fieldset">
+                    <legend className="sr-only">Classe</legend>
+                    <div className="class-grid class-grid-detailed">
+                      {classes.map((classe) => {
+                        const selecionada =
+                          !modoPersonalizada && rascunho.classeId === classe.id && !rascunho.classePersonalizada;
+                        const atributoChave = atributoDef(classe.mecanica.atributoChave);
+                        return (
+                          <label
+                            key={classe.id}
+                            className={`class-option ${selecionada ? 'is-selected' : ''}`}
+                          >
+                            <input
+                              type="radio"
+                              name="classe"
+                              value={classe.id}
+                              checked={selecionada}
+                              onChange={() => selecionarClasseBase(classe.id)}
+                              className="class-input"
+                              aria-label={`${classe.nome} — ${classe.papel}`}
+                            />
+                            <span className="class-option-top">
+                              <span className="class-option-name">{classe.nome}</span>
+                              <span className="class-option-mark" aria-hidden="true">
+                                {selecionada && <IconCheck />}
+                              </span>
                             </span>
-                            <span className="skill-option-name">{pericia.label}</span>
-                            <span className="skill-option-attr" aria-hidden="true">
-                              {atributo.short}
+                            <span className="class-option-role">
+                              {classe.papel} · <span className="class-option-draft">draft</span>
+                            </span>
+                            <span className="class-option-desc">{classe.descricao}</span>
+                            <span className="class-option-trait">
+                              <span className="class-option-trait-label">FORTE</span>
+                              <span>{classe.forte}</span>
+                            </span>
+                            <span className="class-option-trait class-option-trait-weak">
+                              <span className="class-option-trait-label">FRACO</span>
+                              <span>{classe.fraco}</span>
+                            </span>
+                            <span className="class-option-meta">
+                              <span>{atributoChave.short} como chave</span>
+                              <span>PV {classe.mecanica.pvInicial}</span>
+                              <span>Defesa {classe.mecanica.defesaBase}</span>
                             </span>
                           </label>
                         );
                       })}
                     </div>
+                  </fieldset>
+
+                  <button
+                    type="button"
+                    className={`custom-class-toggle ${modoPersonalizada ? 'is-selected' : ''}`}
+                    aria-label="Crie a sua"
+                    aria-pressed={modoPersonalizada}
+                    onClick={ativarClassePersonalizada}
+                  >
+                    <IconSparkles aria-hidden="true" />
+                    <span>
+                      <strong>Crie a sua</strong>
+                      <span>
+                        Descreva uma classe em poucas palavras; o Ruleset mapeia para um pacote provisório.
+                      </span>
+                    </span>
+                  </button>
+
+                  {modoPersonalizada && (
+                    <div className="custom-class-panel">
+                      <div className="folio-field">
+                        <label htmlFor="custom-class-text">Descreva sua classe</label>
+                        <textarea
+                          id="custom-class-text"
+                          className={`folio-input folio-textarea ${temErro('classe') ? 'has-error' : ''}`}
+                          value={textoClassePersonalizada}
+                          onChange={(event) => {
+                            setTextoClassePersonalizada(event.target.value);
+                            setErrosPasso([]);
+                          }}
+                          maxLength={LIMITE_TEXTO_CLASSE_PERSONALIZADA}
+                          rows={3}
+                          placeholder={EXEMPLOS_CLASSE_PERSONALIZADA[0]}
+                          autoComplete="off"
+                          aria-invalid={temErro('classe') ? true : undefined}
+                          aria-describedby={descritoPor('classe', 'hint-classe-personalizada')}
+                        />
+                        <div className="field-meta">
+                          <p className="field-hint" id="hint-classe-personalizada">
+                            Até 200 caracteres. A mecânica vem de um pacote draft existente; a IA não inventa
+                            regras.
+                          </p>
+                          <span className="char-counter" aria-hidden="true">
+                            {textoClassePersonalizada.length}/{LIMITE_TEXTO_CLASSE_PERSONALIZADA}
+                          </span>
+                        </div>
+                        <div className="custom-class-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => gerarClasse(false)}
+                          >
+                            <IconSparkles aria-hidden="true" />
+                            Gerar classe
+                          </button>
+                        </div>
+                      </div>
+
+                      {classePersonalizada && classeSelecionada && (
+                        <section
+                          className="custom-class-result"
+                          role="region"
+                          aria-label="Classe personalizada gerada"
+                        >
+                          <div className="custom-class-result-head">
+                            <div>
+                              <p className="custom-class-kicker">Classe personalizada</p>
+                              <h3>{classePersonalizada.nome}</h3>
+                              <p className="custom-class-base">
+                                Base mecânica: {classeSelecionada.nome} (draft)
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={() => gerarClasse(true)}
+                            >
+                              Gerar de novo
+                            </button>
+                          </div>
+                          <p className="custom-class-desc">{classePersonalizada.descricao}</p>
+                          <dl className="custom-class-traits">
+                            <div>
+                              <dt>FORTE</dt>
+                              <dd>{classePersonalizada.forte}</dd>
+                            </div>
+                            <div>
+                              <dt>FRACO</dt>
+                              <dd>{classePersonalizada.fraco}</dd>
+                            </div>
+                          </dl>
+                        </section>
+                      )}
+                    </div>
+                  )}
+
+                  {exibirPacote && classeSelecionada && (
+                    <>
+                      <div className="class-reveal">
+                        <div className="class-facts">
+                          <div>
+                            <span>Atributo-chave</span>
+                            <strong>
+                              {atributoDef(classeSelecionada.mecanica.atributoChave).label} (
+                              {atributoDef(classeSelecionada.mecanica.atributoChave).short})
+                            </strong>
+                          </div>
+                          <div>
+                            <span>PV inicial</span>
+                            <strong>{classeSelecionada.mecanica.pvInicial}</strong>
+                          </div>
+                          <div>
+                            <span>PV por nível</span>
+                            <strong>+{classeSelecionada.mecanica.pvPorNivel}</strong>
+                          </div>
+                          <div>
+                            <span>Defesa base</span>
+                            <strong>{classeSelecionada.mecanica.defesaBase}</strong>
+                          </div>
+                        </div>
+                        <p className="class-draft-note">
+                          <IconInfo aria-hidden="true" />
+                          <span>
+                            Pacote provisório de nível 1 (draft). As habilidades de classe ainda são descritivas
+                            e não têm efeito mecânico nesta subfase.
+                          </span>
+                        </p>
+                      </div>
+
+                      <div className="package-grid">
+                        <div className="package-block">
+                          <h3 className="package-title">Equipamento inicial</h3>
+                          <ul className="creation-gear-list">
+                            {classeSelecionada.mecanica.equipamentoInicial.map((itemId) => {
+                              const item = itensPorId.get(itemId);
+                              if (!item) {
+                                return null;
+                              }
+                              return (
+                                <li key={itemId}>
+                                  <span className="gear-mark" aria-hidden="true" />
+                                  <div>
+                                    <strong>{item.nome}</strong>
+                                    <span className="gear-type">{item.tipo}</span>
+                                    <p>{item.descricao}</p>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+
+                        <div className="package-block">
+                          <h3 className="package-title">Habilidade de nível 1</h3>
+                          {classeSelecionada.mecanica.habilidades.map((habilidade) => (
+                            <article className="ability-card" key={habilidade.id}>
+                              <span className="ability-tag">Nível {habilidade.nivel} · descritiva</span>
+                              <h4>{habilidade.nome}</h4>
+                              <p>{habilidade.descricao}</p>
+                            </article>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div className="skills-section">
+                    <h3 className="package-title">Perícias de nível 1</h3>
+                    {exibirPacote && classeSelecionada ? (
+                      <div className="skills-builder">
+                        <div className="skill-fixed">
+                          <span className="skill-group-label">Sempre treinadas</span>
+                          <ul className="fixed-skill-list">
+                            {classeSelecionada.mecanica.periciasObrigatorias.map((periciaId) => {
+                              const pericia = periciaDef(periciaId);
+                              const atributo = atributoDef(pericia.attribute);
+                              return (
+                                <li key={periciaId}>
+                                  <span className="fixed-check" aria-hidden="true">
+                                    <IconCheck />
+                                  </span>
+                                  <span className="fixed-skill-name">{pericia.label}</span>
+                                  <span className="fixed-skill-attr" aria-hidden="true">
+                                    {atributo.short}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+
+                        <div className="skill-choice">
+                          <div className="skill-choice-head">
+                            <span className="skill-group-label">
+                              Escolha {escolhasNecessarias} entre as opções
+                            </span>
+                            <span className={`choice-count ${escolhasCompletas ? 'is-complete' : ''}`}>
+                              {rascunho.periciasEscolhidas.length} de {escolhasNecessarias} escolhidas
+                            </span>
+                          </div>
+                          <div
+                            className="skill-options"
+                            role="group"
+                            aria-label={`Perícias opcionais de ${classeSelecionada.nome}`}
+                          >
+                            {classeSelecionada.mecanica.escolhaPericias.opcoes.map((periciaId) => {
+                              const pericia = periciaDef(periciaId);
+                              const atributo = atributoDef(pericia.attribute);
+                              const marcada = rascunho.periciasEscolhidas.includes(periciaId);
+                              const bloqueada =
+                                !marcada && rascunho.periciasEscolhidas.length >= escolhasNecessarias;
+                              return (
+                                <label
+                                  key={periciaId}
+                                  className={`skill-option ${marcada ? 'is-checked' : ''} ${
+                                    bloqueada ? 'is-disabled' : ''
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    name="pericias-opcionais"
+                                    value={periciaId}
+                                    checked={marcada}
+                                    disabled={bloqueada}
+                                    onChange={() => alternarPericia(periciaId)}
+                                    className="skill-input"
+                                    aria-label={`${pericia.label} (${atributo.short})`}
+                                  />
+                                  <span className="skill-check" aria-hidden="true">
+                                    {marcada && <IconCheck />}
+                                  </span>
+                                  <span className="skill-option-name">{pericia.label}</span>
+                                  <span className="skill-option-attr" aria-hidden="true">
+                                    {atributo.short}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="section-empty">
+                        <IconInfo aria-hidden="true" />
+                        <span>
+                          {modoPersonalizada
+                            ? 'Gere sua classe personalizada para ver as perícias obrigatórias e as opções.'
+                            : 'Escolha uma classe acima para ver as perícias obrigatórias e as opções.'}
+                        </span>
+                      </p>
+                    )}
                   </div>
                 </div>
               )}
 
-              {erroPericias && (
-                <p className="field-error" id="erro-pericias">
-                  {erroPericias}
-                </p>
-              )}
-            </section>
+              {passo.id === 'revisao' && (
+                <div className="wizard-step-body">
+                  <dl className="review-summary">
+                    <div className="review-item">
+                      <dt>Nome</dt>
+                      <dd>{rascunho.nome.trim() || '—'}</dd>
+                    </div>
+                    <div className="review-item">
+                      <dt>Gênero</dt>
+                      <dd>{rotuloGenero(rascunho.genero)}</dd>
+                    </div>
+                    <div className="review-item review-item-wide">
+                      <dt>Aparência</dt>
+                      <dd>{rascunho.aparencia.trim() || 'Não informada'}</dd>
+                    </div>
+                    <div className="review-item review-item-wide">
+                      <dt>História</dt>
+                      <dd>{rascunho.origem.trim()}</dd>
+                    </div>
+                    <div className="review-item review-item-wide">
+                      <dt>Companheiro</dt>
+                      <dd>{rotuloCompanheiro(rascunho.companheiro)}</dd>
+                    </div>
+                    <div className="review-item review-item-wide">
+                      <dt>Classe</dt>
+                      <dd className="review-class">
+                        {classePersonalizada && classeSelecionada ? (
+                          <>
+                            <strong>{classePersonalizada.nome}</strong>{' '}
+                            <span className="soft-tag soft-tag-brass">Classe personalizada</span>
+                            <span className="review-class-base">
+                              Base mecânica: {classeSelecionada.nome} (draft)
+                            </span>
+                          </>
+                        ) : classeSelecionada ? (
+                          <>
+                            <strong>{classeSelecionada.nome}</strong>
+                            <span className="review-class-base">{classeSelecionada.papel} · pacote draft</span>
+                          </>
+                        ) : (
+                          '—'
+                        )}
+                      </dd>
+                    </div>
+                    <div className="review-item review-item-wide">
+                      <dt>Perícias treinadas</dt>
+                      <dd>{treinadasRotulos.length > 0 ? treinadasRotulos.join(', ') : '—'}</dd>
+                    </div>
+                  </dl>
 
-            <section className="creation-section" id="creation-equipamento" aria-labelledby="creation-gear-title">
-              <header className="creation-section-head">
-                <span className="creation-step" aria-hidden="true">
-                  5
-                </span>
-                <div>
-                  <h2 id="creation-gear-title">Equipamento e habilidade</h2>
-                  <p>O que você leva ao atravessar a porta e o que seu treinamento permite fazer.</p>
-                </div>
-              </header>
-
-              {!classeSelecionada ? (
-                <p className="section-empty">
-                  <IconInfo aria-hidden="true" />
-                  <span>Escolha uma classe para ver o equipamento inicial e a habilidade de nível 1.</span>
-                </p>
-              ) : (
-                <div className="package-grid">
-                  <div className="package-block">
-                    <h3 className="package-title">Equipamento inicial</h3>
-                    <ul className="creation-gear-list">
-                      {classeSelecionada.mecanica.equipamentoInicial.map((itemId) => {
-                        const item = itensPorId.get(itemId);
-                        if (!item) {
-                          return null;
-                        }
+                  <section className="review-attributes" aria-labelledby="review-attrs-title">
+                    <div className="review-attributes-head">
+                      <div>
+                        <h3 id="review-attrs-title">Atributos</h3>
+                        <p className="review-attributes-mode">
+                          {ajusteManualAtributos ? 'Ajuste manual ativo' : 'Distribuição automática'}
+                        </p>
+                      </div>
+                      {ajusteManualAtributos && (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={restaurarDistribuicaoAutomatica}
+                        >
+                          Restaurar automática
+                        </button>
+                      )}
+                    </div>
+                    <p className="array-note">
+                      Array padrão: <strong>15, 14, 13, 12, 10, 8</strong>. O atributo-chave recebe 15; o
+                      contexto da sua história ajuda a ordenar os demais. Trocar um valor permuta com o
+                      atributo que já o usa.
+                    </p>
+                    <div className="attribute-grid">
+                      {ATRIBUTOS.map((atributo) => {
+                        const valor = rascunho.atributos[atributo.id];
+                        const modificador = modificadores[atributo.id];
+                        const ehChave = classeSelecionada?.mecanica.atributoChave === atributo.id;
                         return (
-                          <li key={itemId}>
-                            <span className="gear-mark" aria-hidden="true" />
-                            <div>
-                              <strong>{item.nome}</strong>
-                              <span className="gear-type">{item.tipo}</span>
-                              <p>{item.descricao}</p>
+                          <div className={`attribute-row ${ehChave ? 'is-key' : ''}`} key={atributo.id}>
+                            <label htmlFor={`attr-${atributo.id}`} className="attribute-label">
+                              <span className="attribute-name">{atributo.label}</span>
+                              <span className="attribute-short" aria-hidden="true">
+                                {atributo.short}
+                              </span>
+                            </label>
+                            <div className="attribute-control">
+                              <select
+                                id={`attr-${atributo.id}`}
+                                className="attribute-select"
+                                aria-label={atributo.label}
+                                value={valor === null ? '' : String(valor)}
+                                onChange={(event) => selecionarAtributoManual(atributo.id, event.target.value)}
+                              >
+                                <option value="">—</option>
+                                {VALORES_ARRAY.map((opcao) => (
+                                  <option key={opcao} value={String(opcao)}>
+                                    {opcao}
+                                  </option>
+                                ))}
+                              </select>
+                              <span
+                                className={`attribute-mod ${
+                                  modificador === null ? 'is-empty' : modificador < 0 ? 'is-negative' : ''
+                                }`}
+                                aria-label={
+                                  modificador === null
+                                    ? 'Modificador a definir'
+                                    : `Modificador ${formatarModificador(modificador)}`
+                                }
+                              >
+                                {modificador === null ? '—' : formatarModificador(modificador)}
+                              </span>
                             </div>
-                          </li>
+                            {ehChave && <span className="attribute-key">atributo-chave</span>}
+                          </div>
                         );
                       })}
-                    </ul>
-                  </div>
-
-                  <div className="package-block">
-                    <h3 className="package-title">Habilidade de nível 1</h3>
-                    {classeSelecionada.mecanica.habilidades.map((habilidade) => (
-                      <article className="ability-card" key={habilidade.id}>
-                        <span className="ability-tag">Nível {habilidade.nivel} · descritiva</span>
-                        <h4>{habilidade.nome}</h4>
-                        <p>{habilidade.descricao}</p>
-                      </article>
-                    ))}
-                  </div>
+                    </div>
+                  </section>
                 </div>
               )}
             </section>
 
-            <div className="creation-submit">
-              {erros.length > 0 && (
-                <div
-                  className="creation-errors"
-                  role="alert"
-                  tabIndex={-1}
-                  ref={errorSummaryRef}
-                >
-                  <p className="creation-errors-title">
-                    <IconAlert aria-hidden="true" />
-                    Revise antes de iniciar
-                  </p>
-                  <ul>
-                    {erros.map((erro) => (
-                      <li key={erro.campo}>{erro.mensagem}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="creation-submit-row">
-                <p className="creation-submit-note">
-                  <IconShieldCheck aria-hidden="true" />
-                  <span>O Ruleset calcula PV, Defesa, Iniciativa e perícias. Você pode ajustar tudo antes de iniciar.</span>
+            {errosPasso.length > 0 && (
+              <div
+                className="creation-errors"
+                id="creation-step-errors"
+                role="alert"
+                tabIndex={-1}
+                ref={errorSummaryRef}
+              >
+                <p className="creation-errors-title">
+                  <IconAlert aria-hidden="true" />
+                  <span>Revise antes de continuar</span>
                 </p>
+                <ul>
+                  {errosPasso.map((erro, index) => (
+                    <li key={`${erro.campo}-${index}`}>{erro.mensagem}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <footer className="wizard-nav">
+              {passoIndex > 0 ? (
+                <button type="button" className="btn btn-ghost wizard-back" onClick={voltar}>
+                  Voltar
+                </button>
+              ) : (
+                <span className="wizard-nav-spacer" />
+              )}
+              <p className="creation-submit-note">
+                <IconShieldCheck aria-hidden="true" />
+                <span>
+                  O Ruleset calcula PV, Defesa, Iniciativa e perícias. Nada é enviado a nenhum servidor nesta
+                  etapa.
+                </span>
+              </p>
+              {passo.id === 'revisao' ? (
                 <button type="submit" className="btn btn-primary creation-start">
                   <IconD20 aria-hidden="true" />
                   Iniciar aventura
                 </button>
-              </div>
-            </div>
+              ) : (
+                <button type="submit" className="btn btn-primary creation-start">
+                  Continuar
+                </button>
+              )}
+            </footer>
           </form>
 
           <aside className="folio-preview" aria-label="Prévia da ficha">
             <div className="folio-preview-head">
               <p className="folio-preview-kicker">Prévia ao vivo</p>
               <div className="folio-identity">
-                <span className="character-monogram folio-monogram" aria-hidden="true">
+                <span className="character-monogram" aria-hidden="true">
                   {primeiroNome(rascunho.nome)}
                 </span>
                 <div className="folio-identity-copy">
                   <h2 className="folio-name">{nomeExibido}</h2>
-                  <p className="folio-role">{nomeClasse}</p>
+                  <p className="folio-role">{nomeClasseExibido}</p>
+                  {classePersonalizada && classeSelecionada && (
+                    <p className="folio-role-note">Classe personalizada (base {classeSelecionada.nome})</p>
+                  )}
                   <p className="folio-origin">{origemExibida}</p>
+                  {rascunho.companheiro && rascunho.companheiro.nome.trim().length > 0 && (
+                    <p className="folio-origin">Companheiro: {rascunho.companheiro.nome.trim()}</p>
+                  )}
                 </div>
               </div>
             </div>
@@ -740,10 +1360,7 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
                   const treinada = periciasTreinadas.has(pericia.id);
                   const bonus = bonusPericias[pericia.id];
                   return (
-                    <li
-                      key={pericia.id}
-                      className={`folio-skill ${treinada ? 'is-trained' : ''}`}
-                    >
+                    <li key={pericia.id} className={`folio-skill ${treinada ? 'is-trained' : ''}`}>
                       <span className="folio-skill-dot" aria-hidden="true" />
                       <span className="folio-skill-name">
                         {pericia.label}

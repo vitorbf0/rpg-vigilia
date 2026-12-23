@@ -344,10 +344,15 @@ describe('App — Mesa de prova', () => {
     render(<App />);
 
     await user.type(screen.getByLabelText('Nome'), 'Bruna');
-    await user.click(screen.getByRole('radio', { name: /Guerreiro/ }));
-    await user.click(screen.getByRole('button', { name: 'Preencher em ordem' }));
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    await user.click(screen.getByRole('radio', { name: 'Mulher' }));
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    await user.click(screen.getByRole('radio', { name: /Guerreiro —/ }));
     await user.click(screen.getByRole('checkbox', { name: /Acrobacia/ }));
     await user.click(screen.getByRole('checkbox', { name: /Percepção/ }));
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
     await user.click(screen.getByRole('button', { name: 'Iniciar aventura' }));
 
     expect(screen.getByRole('heading', { name: 'A Taberna do Corvo Torto' })).toBeInTheDocument();
