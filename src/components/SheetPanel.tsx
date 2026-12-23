@@ -48,6 +48,17 @@ function characterInitial(name: string): string {
   return trimmed.length > 0 ? trimmed[0]!.toUpperCase() : '?';
 }
 
+function rotuloCompanheiro(companheiro: CharacterSheet['companheiro']): string {
+  if (!companheiro) {
+    return 'Nenhum (lobo solitário).';
+  }
+  const tipo = companheiro.tipo === 'pessoa' ? 'Pessoa' : 'Animal';
+  const descricao = companheiro.descricao.trim();
+  return descricao.length > 0
+    ? `${tipo}: ${companheiro.nome} — ${descricao}`
+    : `${tipo}: ${companheiro.nome}`;
+}
+
 export function SheetPanel({
   isCompact,
   isOpen,
@@ -63,6 +74,7 @@ export function SheetPanel({
 
   const derived = d20Medio.derivar(character);
   const hpPercent = Math.max(0, Math.min(100, (character.pvAtual / derived.pvMaximo) * 100));
+  const classeBase = placeholderWorld.classesBase.find((classe) => classe.id === character.classe.id);
 
   return (
     <aside
@@ -126,7 +138,16 @@ export function SheetPanel({
                 <p className="character-role">
                   {character.classe.nome} · Nível {character.nivel}
                 </p>
-                <p className="character-origin">{character.origem}</p>
+                {character.classe.personalizada && (
+                  <>
+                    <p className="character-class-note">
+                      Classe personalizada · base {classeBase?.nome ?? character.classe.id} (draft)
+                    </p>
+                    {character.classe.descricao && (
+                      <p className="character-class-desc">{character.classe.descricao}</p>
+                    )}
+                  </>
+                )}
               </div>
             </section>
 
@@ -151,6 +172,26 @@ export function SheetPanel({
                 <span className="vital-value">{formatarModificador(derived.iniciativa)}</span>
               </div>
             </div>
+
+            <section className="sheet-section" aria-labelledby="story-heading">
+              <div className="sheet-section-head">
+                <h3 id="story-heading">Retrato e história</h3>
+              </div>
+              <dl className="sheet-story">
+                <div className="sheet-story-row">
+                  <dt>Aparência</dt>
+                  <dd>{character.aparencia.trim() || 'Não informada.'}</dd>
+                </div>
+                <div className="sheet-story-row">
+                  <dt>Origem e história</dt>
+                  <dd>{character.origem}</dd>
+                </div>
+                <div className="sheet-story-row">
+                  <dt>Companheiro</dt>
+                  <dd>{rotuloCompanheiro(character.companheiro)}</dd>
+                </div>
+              </dl>
+            </section>
 
             <section className="sheet-section" aria-labelledby="attributes-heading">
               <div className="sheet-section-head">

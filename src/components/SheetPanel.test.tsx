@@ -6,6 +6,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { placeholderAdventure, placeholderWorld } from '../content/placeholderWorld';
 import { fichaViajantePlaceholder } from '../game/__fixtures__/characterFixture';
 import { criarEstadoInicial } from '../game/campaign';
+import {
+  criarFicha,
+  gerarClassePersonalizada,
+  rascunhoViajante,
+  type CharacterSheet,
+} from '../game/character';
 import { SheetPanel } from './SheetPanel';
 
 afterEach(() => {
@@ -82,6 +88,72 @@ describe('SheetPanel — ficha viva e relações', () => {
     expect(within(panel).getAllByText(/Ainda não há memória deste encontro\./)).toHaveLength(2);
     expect(within(panel).queryByText(/comprou o silêncio dos mineiros/)).not.toBeInTheDocument();
     expect(within(panel).queryByText(/voltou com uma chave que não deveria existir/)).not.toBeInTheDocument();
+  });
+
+  it('mostra aparência, história, companheiro e classe personalizada', () => {
+    const personalizada = gerarClassePersonalizada(
+      'Uma ladina que vive nas sombras, usa arco e segue rastros',
+      placeholderWorld.classesBase,
+    );
+    const ficha: CharacterSheet = criarFicha(
+      {
+        ...rascunhoViajante(),
+        nome: 'Bruna',
+        genero: 'mulher',
+        aparencia: 'Olhos cinzentos e casaco de lã gasto.',
+        origem: 'Cresceu entre os barcos do rio e aprendeu a ouvir o que a água esconde.',
+        companheiro: {
+          tipo: 'animal',
+          nome: 'Corvo',
+          descricao: 'Ave de asa marcada que pousa no ombro.',
+        },
+        classePersonalizada: personalizada,
+      },
+      placeholderWorld,
+    );
+    const estado = criarEstadoInicial(ficha, placeholderWorld, placeholderAdventure);
+    render(
+      <SheetPanel
+        isCompact={false}
+        isOpen={false}
+        onClose={vi.fn()}
+        character={ficha}
+        relations={estado.relacoes}
+        onNewCharacter={vi.fn()}
+      />,
+    );
+    const panel = screen.getByRole('complementary', { name: 'Ficha e relações' });
+
+    expect(within(panel).getByRole('heading', { name: 'Bruna' })).toBeInTheDocument();
+    expect(within(panel).getByText(`${personalizada.nome} · Nível 1`)).toBeInTheDocument();
+    expect(within(panel).getByText('Classe personalizada · base Batedor (draft)')).toBeInTheDocument();
+    expect(within(panel).getByText(personalizada.descricao)).toBeInTheDocument();
+
+    const historia = within(panel)
+      .getByRole('heading', { name: 'Retrato e história' })
+      .closest('section') as HTMLElement;
+    const escopo = within(historia);
+    expect(escopo.getByText('Aparência')).toBeInTheDocument();
+    expect(escopo.getByText('Olhos cinzentos e casaco de lã gasto.')).toBeInTheDocument();
+    expect(escopo.getByText('Origem e história')).toBeInTheDocument();
+    expect(
+      escopo.getByText('Cresceu entre os barcos do rio e aprendeu a ouvir o que a água esconde.'),
+    ).toBeInTheDocument();
+    expect(escopo.getByText('Companheiro')).toBeInTheDocument();
+    expect(escopo.getByText('Animal: Corvo — Ave de asa marcada que pousa no ombro.')).toBeInTheDocument();
+  });
+
+  it('mostra textos neutros no Viajante e não anuncia classe personalizada', () => {
+    const { panel } = renderSheet();
+
+    const historia = within(panel)
+      .getByRole('heading', { name: 'Retrato e história' })
+      .closest('section') as HTMLElement;
+    const escopo = within(historia);
+    expect(escopo.getByText('Não informada.')).toBeInTheDocument();
+    expect(escopo.getByText('Vale da Cinza')).toBeInTheDocument();
+    expect(escopo.getByText('Nenhum (lobo solitário).')).toBeInTheDocument();
+    expect(within(panel).queryByText(/Classe personalizada/)).not.toBeInTheDocument();
   });
 
   it('oferece criar outro personagem a partir da ficha', async () => {

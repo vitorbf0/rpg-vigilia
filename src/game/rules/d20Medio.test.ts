@@ -282,6 +282,69 @@ describe('Ruleset d20-medio v0.1.0 — aplicarEfeitos e resumirParaIA', () => {
     expect(resumo).toContain('breno-cao-magro=desconfiado');
     expect(resumo).toContain('odila-varga=desconhecido');
     expect(resumo.split('\n').length).toBeLessThanOrEqual(10);
+    expect(resumo).not.toContain('Aparência:');
+    expect(resumo).not.toContain('História:');
+    expect(resumo).not.toContain('Companheiro:');
+  });
+
+  it('inclui aparência, companheiro e classe personalizada com cortes determinísticos', () => {
+    const ruleset = criarRulesetD20Medio();
+    const estado = base();
+    if (!estado.personagem) {
+      throw new Error('Fixture sem personagem.');
+    }
+    estado.personagem = {
+      ...estado.personagem,
+      nome: 'Bruna',
+      aparencia: `${'a'.repeat(170)}\nsegunda linha`,
+      origem: `${'A'.repeat(100)} ${'B'.repeat(200)}`,
+      companheiro: { tipo: 'animal', nome: 'Corvo', descricao: 'd'.repeat(200) },
+      classe: {
+        ...estado.personagem.classe,
+        nome: 'Sombra do Cais',
+        personalizada: true,
+        descricao: 'Uma leitura do jogador.',
+      },
+    };
+
+    const resumo = ruleset.resumirParaIA(estado);
+    const linhas = resumo.split('\n');
+
+    expect(resumo).toBe(ruleset.resumirParaIA(estado));
+    expect(linhas[0]).toBe(
+      `Personagem: Bruna — Sombra do Cais (classe personalizada) nível 1 (${'A'.repeat(79)}…); PV 21/21; Defesa 13; Iniciativa +2.`,
+    );
+    expect(linhas[1]).toBe(`Aparência: ${'a'.repeat(159)}…`);
+    expect(linhas[2]).toBe(`História: ${'A'.repeat(100)} ${'B'.repeat(138)}…`);
+    expect(linhas[3]).toBe(`Companheiro: Animal Corvo — ${'d'.repeat(159)}…`);
+    expect(linhas.length).toBeLessThanOrEqual(12);
+    expect(resumo).not.toContain('segunda linha');
+  });
+
+  it('inclui aparência e companheiro curtos e só abre linha de história quando o cabeçalho corta', () => {
+    const ruleset = criarRulesetD20Medio();
+    const estado = base();
+    if (!estado.personagem) {
+      throw new Error('Fixture sem personagem.');
+    }
+    estado.personagem = {
+      ...estado.personagem,
+      aparencia: 'Cabelo curto',
+      companheiro: { tipo: 'pessoa', nome: 'Tia Rosa', descricao: 'Cuida das ervas' },
+    };
+
+    const linhas = ruleset.resumirParaIA(estado).split('\n');
+    expect(linhas[0]).toContain('Personagem: Viajante — Batedor nível 1 (Vale da Cinza);');
+    expect(linhas[1]).toBe('Aparência: Cabelo curto.');
+    expect(linhas[2]).toBe('Companheiro: Pessoa Tia Rosa — Cuida das ervas.');
+    expect(linhas.join('\n')).not.toContain('História:');
+
+    estado.personagem = {
+      ...estado.personagem,
+      companheiro: { tipo: 'pessoa', nome: 'Tia Rosa', descricao: '' },
+      aparencia: '',
+    };
+    expect(ruleset.resumirParaIA(estado)).toContain('Companheiro: Pessoa Tia Rosa.');
   });
 
   it('resume estado sem personagem sem quebrar', () => {
