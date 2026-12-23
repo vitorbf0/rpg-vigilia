@@ -1,0 +1,194 @@
+import type { z } from 'zod';
+import { AIRequestError, isAIRequestError } from './errors';
+import { formatSchemaIssues, parseJsonObject } from './json';
+import { buildConnectionPrompt, buildDmTurnPrompt, buildRepairPrompt } from './prompt';
+import { getProviderAdapter } from './providers';
+import { getProviderInfo } from './providers/catalog';
+import {
+  connectionTestSchema,
+  dmResponseSchema,
+  type ConnectionTestResult,
+  type DmResponse,
+} from './schema';
+import { aiConfigSchema, type AIConfig, type DmTurnInput } from './types';
+
+// Modelos com raciocínio descontam os tokens "pensados" do limite de saída.
+// Um teto amplo evita que o texto final fique sem orçamento.
+const DM_MAX_OUTPUT_TOKENS = 4096;
+const CONNECTION_MAX_OUTPUT_TOKENS = 2048;
+const DM_TIMEOUT_MS = 45_000;
+const CONNECTION_TIMEOUT_MS = 20_000;
+
+export interface AIResultMeta {
+  provider: AIConfig['provider'];
+  providerName: string;
+  model: string;
+  /** Modelo atendente quando difere do pedido (ex.: sorteio do roteador gratuito). */
+  routedModel?: string;
+  latencyMs: number;
+  repaired: boolean;
+}
+
+export interface DmTurnResult {
+  data: DmResponse;
+  meta: AIResultMeta;
+}
+
+export interface ConnectionTestOutcome {
+  result: ConnectionTestResult;
+  meta: AIResultMeta;
+}
+
+type StructuredAttempt<T> =
+  | { ok: true; value: T; raw: string; routedModel?: string }
+  | { ok: false; issues: string; raw: string; routedModel?: string };
+
+function assertConfig(config: AIConfig): AIConfig {
+  const parsed = aiConfigSchema.safeParse(config);
+  if (parsed.success) {
+    return parsed.data;
+  }
+
+  throw new AIRequestError('missing_key', 'Informe sua chave de API para conectar a IA.', {
+    hint: 'Você pode obter uma chave gratuita no provedor escolhido. A chave fica só neste navegador.',
+  });
+}
+
+async function attemptStructured<T>(
+  config: AIConfig,
+  system: string,
+  user: string,
+  schema: z.ZodType<T>,
+  maxOutputTokens: number,
+  timeoutMs: number,
+): Promise<StructuredAttempt<T>> {
+  const adapter = getProviderAdapter(config.provider);
+  const output = await adapter.generateJson({
+    apiKey: config.apiKey,
+    model: config.model,
+    system,
+    user,
+    maxOutputTokens,
+    timeoutMs,
+  });
+
+  let parsed: unknown;
+  try {
+    parsed = parseJsonObject(output.text);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'JSON inválido.';
+    return { ok: false, issues: `JSON inválido: ${reason}`, raw: output.text, routedModel: output.routedModel };
+  }
+
+  const validated = schema.safeParse(parsed);
+  if (!validated.success) {
+    return { ok: false, issues: formatSchemaIssues(validated.error.issues), raw: output.text, routedModel: output.routedModel };
+  }
+
+  return { ok: true, value: validated.data, raw: output.text, routedModel: output.routedModel };
+}
+
+function invalidResponseError(issues: string): AIRequestError {
+  return new AIRequestError('invalid_response', 'A resposta do Mestre não seguiu o formato esperado.', {
+    detail: issues,
+    hint: 'O jogo já tentou uma correção automática. Tente de novo ou escolha outro modelo gratuito nas configurações.',
+  });
+}
+
+function metaFor(
+  config: AIConfig,
+  latencyMs: number,
+  repaired: boolean,
+  routedModel?: string,
+): AIResultMeta {
+  const routed = routedModel?.trim();
+  return {
+    provider: config.provider,
+    providerName: getProviderInfo(config.provider).nome,
+    model: config.model,
+    ...(routed && routed !== config.model ? { routedModel: routed } : {}),
+    latencyMs: Math.max(0, Math.round(latencyMs)),
+    repaired,
+  };
+}
+
+/**
+ * Executa um turno da Mesa de prova. Em caso de JSON/schema inválido, tenta
+ * exatamente uma correção antes de desistir. Erros de rede ou cota não são
+ * mascarados como erro de formato.
+ */
+export async function requestDmTurn(configInput: AIConfig, input: DmTurnInput): Promise<DmTurnResult> {
+  const config = assertConfig(configInput);
+  const action = input.action.trim();
+
+  if (action.length < 2) {
+    throw new AIRequestError('bad_request', 'Escreva uma ação antes de enviar.', {
+      hint: 'Uma frase curta já basta para o Mestre responder.',
+    });
+  }
+
+  const startedAt = performance.now();
+  const prompt = buildDmTurnPrompt({ action, history: input.history });
+
+  let attempt = await attemptStructured<DmResponse>(
+    config,
+    prompt.system,
+    prompt.user,
+    dmResponseSchema,
+    DM_MAX_OUTPUT_TOKENS,
+    DM_TIMEOUT_MS,
+  );
+  let repaired = false;
+
+  if (!attempt.ok) {
+    repaired = true;
+    const repairPrompt = buildRepairPrompt(prompt.user, attempt.raw, attempt.issues);
+    attempt = await attemptStructured<DmResponse>(
+      config,
+      repairPrompt.system,
+      repairPrompt.user,
+      dmResponseSchema,
+      DM_MAX_OUTPUT_TOKENS,
+      DM_TIMEOUT_MS,
+    );
+  }
+
+  if (!attempt.ok) {
+    throw invalidResponseError(attempt.issues);
+  }
+
+  return {
+    data: attempt.value,
+    meta: metaFor(config, performance.now() - startedAt, repaired, attempt.routedModel),
+  };
+}
+
+/**
+ * Teste rápido de chave/modelo: exige uma resposta JSON mínima em pt-BR.
+ * Não usa a cota em dobro com reparo automático; serve como sonda de conexão.
+ */
+export async function testConnection(configInput: AIConfig): Promise<ConnectionTestOutcome> {
+  const config = assertConfig(configInput);
+  const startedAt = performance.now();
+  const prompt = buildConnectionPrompt();
+
+  const attempt = await attemptStructured<ConnectionTestResult>(
+    config,
+    prompt.system,
+    prompt.user,
+    connectionTestSchema,
+    CONNECTION_MAX_OUTPUT_TOKENS,
+    CONNECTION_TIMEOUT_MS,
+  );
+
+  if (!attempt.ok) {
+    throw invalidResponseError(attempt.issues);
+  }
+
+  return {
+    result: attempt.value,
+    meta: metaFor(config, performance.now() - startedAt, false, attempt.routedModel),
+  };
+}
+
+export { isAIRequestError };

@@ -1,0 +1,842 @@
+# Roadmap e plano de execução — Vigília
+
+> **Documento canônico de planejamento.** É a referência que o mantenedor e os agentes de IA devem ler antes de qualquer trabalho nas próximas fases. Registra o estado da Fase 1A, o roadmap revisado, decisões já tomadas, decisões abertas com recomendação padrão, portões de saída, estratégia de testes e backlog.
+>
+> - **Versão do plano:** 1.2.1
+> - **Última atualização:** 2026-12-22
+> - **Fase atual:** Fase 1A concluída (0.1.x); próxima entrega: Fase 1B — adjudicação e turno completo (Portão V pendente em paralelo)
+> - **Documentos irmãos:** [ARQUITETURA.md](ARQUITETURA.md) (como o código está construído) · [PROVEDORES.md](PROVEDORES.md) (operação dos provedores de IA) · [README.md](../README.md) (uso, scripts, deploy)
+
+## Status em um olhar
+
+| Item | Estado |
+| --- | --- |
+| Fase 0 — Mesa de prova | Concluída em 2026-12-22 (0.1.0); 49 testes e 62 verificações E2E na época |
+| Fase 1A — Núcleo d20 e personagem | Concluída em 2026-12-22 (0.1.x); após correções pré-Portão V (escada de raciocínio do OpenRouter + diagnóstico/botão de chaves dev), estado atual: **105 testes em 14 arquivos e 96 verificações E2E**; criação, ficha viva e relações iniciais em memória |
+| Portão V — validação ao vivo dos provedores | **Parcial / pendente** — 2 turnos reais validados no OpenRouter em 2026-12-22 (evidência parcial do mantenedor); Gemini, teste de conexão, origem publicada, cota e demais presets seguem pendentes; ver §4 |
+| Próxima subfase | Fase 1B — Adjudicação e turno completo |
+| Próxima versão planejada | 0.2.0 ao fim da Fase 1D |
+| Bloqueios para começar 1B | Nenhum técnico. O Portão V depende de chaves reais do mantenedor e é obrigatório antes de 1D e do lançamento público |
+
+---
+
+## 0. Como usar e manter este documento
+
+### 0.1 Ordem de leitura obrigatória
+
+1. **Este documento** — o que vem depois, por quê, com quais decisões e portões.
+2. **[ARQUITETURA.md](ARQUITETURA.md)** — como o código está construído hoje (Fase 1A).
+3. **[PROVEDORES.md](PROVEDORES.md)** — chaves gratuitas, presets, checklist de verificação ao vivo, problemas comuns.
+4. **[README.md](../README.md)** — como rodar, testar, construir, publicar e a estrutura do projeto.
+5. **Código e testes** das áreas afetadas.
+
+### 0.2 Precedência em caso de conflito
+
+1. **Para o estado factual do código:** código e testes verificados vencem qualquer texto. Se a documentação divergir, corrija a documentação.
+2. **Para o que construir e em que ordem:** este documento e o log de decisões (§12.1) vencem `ARQUITETURA.md` e `README.md`.
+3. **Para os princípios do produto:** §1 vence todo o resto. Alterar um princípio exige decisão explícita do mantenedor registrada no log (novo `D-xxx`).
+4. **Regra de sincronia:** se a implementação divergir do plano, atualize este documento **na mesma entrega**. Nunca “conserte” o código para bater com um texto desatualizado sem antes conferir os testes e o log de decisões.
+5. **Nunca renumere** decisões (`D-xxx`) nem itens de backlog. Uma decisão nova que substitui outra entra como novo `D-xxx` e marca a anterior como “substituída por”.
+
+### 0.3 Protocolo de trabalho por subfase (para agentes de IA)
+
+**Ao iniciar:**
+
+1. Leia §0, §1, §2, §3, §4, §5, §11, §12 e a seção da subfase; confira as decisões `D-xxx` e as decisões abertas `Q-xxx` relacionadas.
+2. Confirme que o portão de saída da subfase anterior está fechado (§5). Se houver pendência, ela vem primeiro ou precisa de decisão do mantenedor.
+3. Leia o código e os testes das áreas que serão tocados. Gere um plano de tarefas executável (arquivos, assinaturas, testes, passos) a partir da seção da subfase — este documento fixa escopo e decisões, não o passo a passo de código.
+4. Se uma decisão `Q-xxx` com status **aberta** bloquear a subfase, pare e pergunte ao mantenedor. Se for `recomendada (padrão em vigor)`, siga a recomendação; se o mantenedor mudar algo, registre um `D-xxx` novo.
+5. Não amplie escopo. Ideia nova fora do escopo vai para o backlog (§15) ou para `Q-xxx`, nunca direto para o código.
+
+**Ao encerrar:**
+
+1. Rode a verificação completa: `npm run typecheck`, `npm test`, `npm run build`, `npm run test:e2e`. Registre contagens e data como evidência.
+2. Cumpra a Definição de Pronto (§0.4).
+3. Atualize neste documento: status da subfase (§0.5), evidências, decisões (`D`/`Q`), dívidas técnicas (§3.4), riscos (§14), backlog (§15) e changelog (§17).
+4. Atualize os documentos irmãos afetados: `ARQUITETURA.md` (contratos, camadas, fluxos), `PROVEDORES.md` (presets, resultados ao vivo), `README.md` (uso, scripts, estrutura, contagens de teste) e `AGENTS.md` (se mudar a ordem de leitura ou as regras para agentes).
+5. Registre o que ficou de fora e por quê.
+
+**Regra de ouro:** nenhuma subfase é declarada concluída sem evidência de verificação executada (comando + resultado). Não afirme que testes passam sem tê-los rodado. Não declare o Portão V aprovado sem chaves reais e resultados registrados.
+
+### 0.4 Definição de Pronto (DoD) de toda subfase
+
+- [ ] Escopo da subfase entregue; itens “fora de escopo” respeitados.
+- [ ] Contratos/schemas novos ou alterados documentados em §11 e em `ARQUITETURA.md`.
+- [ ] Testes novos: unitários para regras/lógica; integração para UI/fluxos; E2E atualizado para os fluxos de jogador. `typecheck`, `test`, `build` e `test:e2e` verdes.
+- [ ] Nenhuma chave de API ou segredo em bundle, log, mensagem de erro, save ou exportação — com teste que prove.
+- [ ] Acessibilidade nos fluxos novos: teclado, foco visível, rótulos/ARIA, `aria-live`, contraste, respeito a `prefers-reduced-motion`.
+- [ ] Textos de UI, erros e dicas em pt-BR.
+- [ ] Conteúdo placeholder claramente marcado (`status: placeholder` e rótulo na interface) ou substituído por conteúdo `ready`.
+- [ ] `docs/ROADMAP.md` e documentos afetados atualizados; `README.md` se mudar uso, scripts ou estrutura.
+- [ ] Itens adiados registrados no backlog ou nos riscos.
+
+### 0.5 Template de status de subfase
+
+Copie e preencha no topo da seção da subfase quando ela começar e quando terminar:
+
+```md
+**Estado:** não iniciada | em andamento | concluída | concluída com pendências
+**Última atualização:** AAAA-MM-DD
+**Evidências:** (comandos, contagens, data, links de artefatos)
+**Pendências ou portões abertos:** (itens, responsáveis)
+```
+
+---
+
+## 1. Visão do produto e princípios invioláveis
+
+**Vigília** é um RPG narrativo solo em português do Brasil, de fantasia sombria, com um Mestre de IA, mundo autoral e um sistema d20 médio próprio. É um site estático instalável (PWA): não há backend, cadastro, cobrança nem créditos. O jogador conecta a própria chave gratuita de IA (BYOK).
+
+**Experiência-alvo:** uma mesa íntima e sombria — crônica em prosa contida e sensorial, decisões com peso, dados honestos, ficha viva ao lado e liberdade para agir em texto livre ou escolher sugestões. Referência funcional e visual: Old Greg’s Tavern, sem copiar marca, textos, layout ou ativos.
+
+**Princípios invioláveis:**
+
+| ID | Princípio |
+| --- | --- |
+| P1 | **Um jogador, um navegador.** Sem contas, nuvem, multiplayer, marketplace, créditos ou paywall. |
+| P2 | **BYOK e site estático.** Nenhuma chave embutida no bundle; nenhum servidor da Vigília; a chave vai do navegador direto ao provedor escolhido, no cabeçalho da requisição. |
+| P3 | **Mundo autoral; a IA não cria cânone.** A IA narra dentro do contexto fornecido, dá voz aos NPCs, propõe testes e sugere ações. Não cria locais, NPCs, itens ou missões permanentes nem altera estado. |
+| P4 | **O Ruleset é dono da mecânica.** Dados, modificadores, CDs, vantagem/desvantagem, efeitos, condições, combate, progressão e resumo mecânico pertencem ao motor. A IA nunca calcula nem aplica regra. |
+| P5 | **d20 médio próprio**, sem dependência de D&D 5e/SRD e sem afiliação com a Wizards of the Coast. |
+| P6 | **Saves são snapshots.** A partida guarda o conteúdo textual vigente no início + `ruleset { id, versao }`. Conteúdo novo não quebra partida antiga; novas campanhas usam o conteúdo mais recente. |
+| P7 | **Falhas explícitas e acionáveis.** Nada de fingir sucesso. Erros aparecem em pt-BR com mensagem, dica e detalhe técnico sem expor a chave. |
+| P8 | **pt-BR primeiro.** Único idioma do MVP; UI, narração, erros e documentação em português do Brasil. |
+| P9 | **Marca e arte originais.** Emblema da chama no arco da guarita; paleta obsidiana, pergaminho, latão, azul-aço, brasa e sálvia; Cormorant Garamond (display) + Alegreya Sans (interface, pesos 400/500/700). |
+| P10 | **Acessibilidade e responsividade como piso.** Desktop, tablet e mobile; teclado, leitor de tela, foco, contraste, `prefers-reduced-motion`. |
+| P11 | **Jogabilidade honesta.** RNG verificável (`crypto.getRandomValues`), sem rerrolagem por retry ou recarregamento, sem resultados pré-escritos disfarçados de dados. |
+| P12 | **Simplicidade operacional.** Sem dependência de runtime injustificada, sem backend, sem analytics ou coleta de dados. Fontes empacotadas localmente; em tempo de execução, o app só fala com o provedor de IA escolhido. |
+
+---
+
+## 2. Mapa de fontes de verdade
+
+| Assunto | Fonte de verdade | Observações |
+| --- | --- | --- |
+| Fases, escopo, status, decisões, backlog, portões | `docs/ROADMAP.md` (este arquivo) | Atualizar ao fim de cada subfase |
+| Como o código está construído | `docs/ARQUITETURA.md` | Descreve a Fase 1A; atualizar conforme a arquitetura evoluir |
+| Operação dos provedores de IA | `docs/PROVEDORES.md` | Presets, chaves, checklist ao vivo, troubleshooting, resultados datados |
+| Uso, scripts, deploy, estrutura | `README.md` | Porta de entrada para humanos |
+| Guia curto para agentes | `AGENTS.md` (raiz) | Aponta para esta ordem de leitura e regras rápidas |
+| Contratos de conteúdo | `src/content/schema.ts` | Zod; classes com pacote mecânico provisório `draft`, itens narrativos (D-020), flags `flag:<slug>`; `placeholderWorld.ts` é o pacote placeholder; `__fixtures__/expansionFixture.ts` é fixture de teste |
+| Contratos de save e ficha | `src/game/schema.ts`, `src/game/character.ts`, `src/game/campaign.ts`, `src/game/rules/` | `preview.ts` foi removido na 1A; `__fixtures__/characterFixture.ts` é fixture de teste |
+| Regras (Ruleset) | `src/game/rules/` (`d20Medio.ts`, `catalog.ts`, `rng.ts`, `types.ts`) | `d20-medio` v0.1.0; RNG criptográfico injetável; sem UI/IA |
+| Contrato do turno de IA | `src/ai/schema.ts` | `dmResponseSchema` (v1), `connectionTestSchema` |
+| Prompt do Mestre | `src/ai/prompt.ts` | Hoje hardcoded na cena placeholder (dívida T-02) |
+| Orquestração de IA | `src/ai/client.ts` | `requestDmTurn`, `testConnection`, reparo único, metadados |
+| Adaptadores e catálogo de modelos | `src/ai/providers/*` (`catalog.ts` é o dono dos presets) | `AI_PROVIDER_IDS`, `AI_PROVIDERS` |
+| Erros de IA | `src/ai/errors.ts` | 12 códigos, mensagens seguras |
+| Armazenamento da chave | `src/ai/keyStore.ts`, `src/ai/devKeys.ts` | `vigilia.ai.session.v1` / `vigilia.ai.local.v1`; chaves de dev (D-019) só em `npm run dev`, sem gravação automática |
+| Estado e UI da mesa | `src/App.tsx`, `src/components/*`, `src/styles/*`, `src/hooks/*`, `src/lib/*` | Sem roteador; tokens em `src/styles/tokens.css`; criação em `CharacterCreation.tsx` |
+| Testes | `src/**/*.test.ts(x)`, `scripts/e2e-smoke.mjs` | Unitários/integração em Vitest + jsdom; E2E em `playwright-core` |
+| Deploy e PWA | `.github/workflows/deploy.yml`, `vite.config.ts`, `public/.nojekyll`, `public/icons/*` | Base via `VITE_BASE_PATH` |
+
+**Ambiente local do mantenedor (Windows):** Node.js portátil em `C:\Users\Adilson\AppData\Local\Temp\opencode\tools\node-v26.15.1-win-x64` (não faz parte do repositório) e npm via `npm.cmd`:
+
+```powershell
+$env:Path = 'C:\Users\Adilson\AppData\Local\Temp\opencode\tools\node-v26.15.1-win-x64;' + $env:Path
+```
+
+**Segredos locais:** o mantenedor pode manter arquivos de chave na raiz ou no ambiente (ex.: `vbfkey.txt`, `.env*`, `*.key`, `*.pem`), cobertos pelo `.gitignore`. Agentes **nunca** devem ler, imprimir, copiar, versionar ou usar esses valores em exemplos, testes, documentação ou respostas. Também é proibido registrar uma chave real em `PROVEDORES.md`: o Portão V registra apenas data, provedor, modelo, resultado, latência e observações.
+
+---
+
+## 3. Estado atual (Fase 1A concluída) — inventário para handoff
+
+### 3.1 Status e evidências (2026-12-22)
+
+- **Escopo da Fase 1A:** concluído. **Portão V:** parcial/pendente (ver §4). **Versão do app:** 0.1.0 em `package.json` (Fase 1A é 0.1.x; 0.2.0 fica para a 1D).
+- **Verificação executada na 1A (2026-12-22):**
+  - `npm run typecheck` — exit 0.
+  - `npm test` — **105/105** testes em **14** arquivos (`content/schema`, `ai/json`, `ai/client`, `ai/errors`, `ai/keyStore`, `ai/prompt`, `App`, `CharacterCreation`, `SheetPanel`, `SettingsPanel`, `game/character`, `game/rules/rng`, `game/rules/catalog`, `game/rules/d20Medio`). Inclui os 9 testes de `keyStore` (chaves dev D-019), 6 testes novos da escada de raciocínio do OpenRouter e 3 do botão de chave dev no `SettingsPanel`, RNG com rejeição/limites e testes determinísticos de regras, criação e ficha viva.
+  - `npm run build` — exit 0; PWA com **28 entradas** de pré-cache (1085,85 KiB); bundle JS 421,56 kB (127,62 kB gzip), CSS 71,53 kB (13,53 kB gzip).
+  - `npm run test:e2e` — **96/96** verificações em Microsoft Edge real (headless) contra `vite preview`: desktop 1440×900 e mobile 390×844; 17 screenshots em `artifacts/e2e/` (ignorado pelo Git). Cobre criação (validação, atalho Viajante e criação manual), ficha viva, relações iniciais, fluxo de IA com rede interceptada (incl. exaustão de raciocínio do roteador OpenRouter com retry interno e metadado “via …”), PWA e ausência de erros de console.
+  - **Correções pré-Portão V (2026-12-22, somente simuladas):** escada de tentativas de raciocínio do OpenRouter (D-021) e diagnóstico/botão de chaves dev (D-022). Não substituem o reteste ao vivo em §4.
+  - `npm audit --omit=dev` — 0 vulnerabilidades de runtime; `npm ci --dry-run` — lockfile em sincronia com `package.json` (reexecutados em 2026-12-22 ao final da 1A).
+- **Evidência parcial do Portão V:** o mantenedor relatou em 2026-12-22 dois turnos reais validados no OpenRouter (dois modelos; o primeiro com `Formato corrigido` e 33,1 s, o segundo sem reparo e 14,3 s). Não cobre Gemini, “Testar conexão”, origem publicada/CORS, cota/429 nem os demais presets — ver §4 e `PROVEDORES.md` §4.1.
+- **Fase 0 — evidências históricas (2026-12-22, 0.1.0):** 49/49 testes em 7 arquivos, 62/62 verificações E2E, build com 28 entradas de pré-cache (1016,79 KiB), JS 373,06 kB (114,49 kB gzip), CSS 49,31 kB (10,33 kB gzip); build `VITE_BASE_PATH=/rpg-ia/` + E2E contra `http://localhost:4173/rpg-ia/` com 62/62; `npm audit --omit=dev` com 0 vulnerabilidades de runtime e 4 avisos moderados em dependências de desenvolvimento; `npm ci --dry-run` em sincronia.
+- **O que os testes NÃO provam:** CORS, cota, latência e formato JSON reais dos provedores. O E2E intercepta a rede do Gemini; a rota do OpenRouter responde 500 se chamada. Ver §4 e `PROVEDORES.md`.
+
+### 3.2 O que existe hoje (por área)
+
+**Shell e UI**
+- `CharacterCreation` (novo na 1A): página única de criação antes da mesa, com hero, atalho “Usar Viajante (Batedor)”, 5 seções (identidade, classe em radios, atributos com array padrão em selects + “Preencher em ordem”, perícias obrigatórias + escolhas limitadas, equipamento/habilidade descritiva) e prévia ao vivo (`aside` “Prévia da ficha”). Validação com resumo `role="alert"` e foco programático; erros por campo com `aria-invalid`/`aria-describedby`; breakpoints empilham em ≤ 980/860/700px. Novos estilos em `src/styles/creation.css`.
+- `TopBar`: marca, status/configuração do Mestre de IA, botões de gaveta no compacto (ocultos durante a criação), botão “Instalar” só quando `beforeinstallprompt` é oferecido e o app não está em modo standalone, badge “dev local” quando a chave veio de `.env.local`.
+- Layout de 3 colunas no desktop (≥ 1180px): `AdventureRail` (esquerda), `Chronicle` + `ComposerDock` (centro), `SheetPanel` com abas Ficha/Relações (direita). Abaixo de 1180px, aventura e ficha viram gavetas com `role="dialog"`, `inert` quando fechadas, scrim, foco preso e fechamento com Esc.
+- `useDialogBehavior` (foco inicial em `[data-autofocus]` ou primeiro focável, Tab preso, Esc, restauração de foco), `useMediaQuery`, `useInstallPrompt`, `skip-link` (aponta para a criação ou para a caixa de ação), banner offline, `aria-live="polite"` para respostas validadas e mensagens de criação/troca de personagem.
+- `SettingsPanel`: drawer à direita; provedor, chave (mostrar/ocultar), modelo (presets + “Outro modelo…”), teste de conexão com rolagem até o resultado, “Lembrar neste dispositivo”, “Remover chave”; foco inicial em `#api-key`; rodapé indica “Sua ação será enviada ao salvar.” quando há ação pendente sem configuração; em desenvolvimento preenche a chave dev correspondente ao alternar o provedor, mostra aviso discreto (chave não é gravada) e oferece o botão **“Usar chave de desenvolvimento”** quando há chave dev detectada para o provedor selecionado mas o campo tem outra chave/vazio — trocar só no clique explícito, sem sobrescrever a configuração salva silenciosamente (D-022).
+
+**Crônica e mesa de prova**
+- A abertura da aventura acontece **depois** da criação de personagem; até então, apenas `TopBar` + `CharacterCreation` (com `SettingsPanel` acessível) são exibidos.
+- Abertura autoral placeholder: “A Taberna do Corvo Torto” (*Vale da Cinza* / *O Dízimo de Cinza*), rotulada “Abertura autoral”.
+- Estado sem chave: cartão “A mesa está pronta. Falta a sua chave.” com “Configurar chave gratuita”.
+- Sugestões: 3 iniciais; depois, as sugestões (2–4) da última resposta completa do Mestre; rótulo com tom por perícia (`skillTone`).
+- Turno: ação do jogador (tag “Ação livre” ou rótulo da sugestão), esqueleto “O Mestre está lendo a cena…”, estado pendente, resposta validada com prosa, cartão de teste proposto (`CheckProposal`), metadados (`JSON validado`, provedor, modelo pedido, latência, `Formato corrigido` e, quando o provedor informa modelo atendente diferente, “via {modelo roteado}”).
+- `CheckProposal` na 1A continua só de exibição: perícia, dificuldade traduzida (`DIFICULDADE_LABEL`) e a nota “A rolagem entra na Fase 1B. Nenhum dado foi rolado nem estado foi alterado.” (aria-label alinhado).
+- Erros: cartão com mensagem, dica, “Detalhes técnicos” (código + detalhe limitado a 280 caracteres), botões “Abrir configurações” e “Tentar novamente” (este último oculto para `NON_RETRYABLE`: `invalid_key`, `missing_key`, `model_not_found`, `content_blocked`, `bad_request`).
+- Sem chave, clicar em sugestão ou enviar texto abre as configurações com a ação pendente; salvar envia automaticamente; fechar/cancelar descarta a pendência (o rascunho digitado permanece).
+- Enquanto há turno pendente, novas ações/sugestões ficam bloqueadas; o histórico enviado à IA vem só de turnos completos anteriores. “Criar outro personagem” na ficha volta à criação, limpa crônica/rascunho/pendência e mantém a chave de IA.
+
+**Ficha viva e relações (1A)**
+- `SheetPanel` lê a ficha real (`CharacterSheet`) e as relações de `CampaignState` (em memória). Mostra monograma com a inicial do nome, nome, classe/nível, origem, PV atual/máximo com barra, Defesa, Iniciativa, 6 atributos com modificadores, as 10 perícias canônicas (treinadas em destaque com bônus derivados), equipamento e botão “Criar outro personagem” com aviso de que a crônica em memória será reiniciada. Sem aviso de “Prévia ilustrativa”.
+- Aba Relações: todos os NPCs do mundo com disposição inicial determinística (`desconhecido` → “Desconhecido”) e nota “Ainda não há memória deste encontro.”; segredos dos NPCs não são exibidos.
+- `AdventureRail`: mundo/aventura, status, sinopse, cenas (só a primeira “Você está aqui”; as demais “bloqueada nesta versão”), 2 entradas de lore em `<details>`, cartão “Fase 1A · Mesa jogável” com 3 critérios (ficha criada, chave configurada, resposta JSON validada) e aviso de que rolagem no turno e saves ficam para as próximas subfases; rodapé “Vigília 0.1.0 · Fase 1A — ficha viva em memória”.
+- `src/game/preview.ts` foi removido; `src/game/__fixtures__/characterFixture.ts` fornece a ficha Viajante para testes.
+
+**Conteúdo (placeholder / draft)**
+- `src/content/placeholderWorld.ts`: mundo *Vale da Cinza* (`0.2.0`, `placeholder`), 2 entradas de lore, 3 locais (Taberna do Corvo Torto, Caminho da Cinza, Mina Selada), 2 NPCs (Odila Varga, Breno Cão-Magro — ambos com `segredo`), 1 facção (A Casa do Dízimo), 10 itens narrativos, 4 classes base (`draft`) com pacote mecânico provisório de nível 1 (atributo-chave, PV inicial/por nível, Defesa base, proficiência, 2 perícias obrigatórias + 2 escolhas entre 4 opções, equipamento inicial e habilidade descritiva): Guerreiro, Batedor, Conjurador e Sacerdote.
+- Aventura *O Dízimo de Cinza* (`0.2.0`, `placeholder`): premissa, abertura, 3 sugestões iniciais, 1 missão com 3 estágios (`conclusao` por `flag:<slug>` validada por schema), 1 encontro com `criaturas: ['batedor-do-dizimo', 'batedor-do-dizimo']` (schema de criatura ainda não existe), 0 expansões. `expansionFixture.ts` exemplifica uma expansão válida.
+- Schemas: `contentIdSchema` (slug), `contentVersionSchema` (semver), `contentStatusSchema` (`placeholder | draft | ready`), `contentLanguageSchema` (`pt-BR`); `classMechanicsSchema` valida pacotes de classe e total de 4 perícias treinadas no nível 1; `itemSchema` permanece narrativo (D-020); `flagRefSchema` valida `flag:<slug>`; `worldBundleSchema` agrega mundo, aventuras e expansões.
+
+**Núcleo de jogo (1A)**
+- `src/game/rules/`: `d20-medio` v0.1.0 (`criarRulesetD20Medio(rng)`, instância `d20Medio`) com catálogo único de 6 atributos, 10 perícias, 4 dificuldades (CDs 10/13/16/19) e tabela de proficiência (+2 níveis 1–4, +3 5–8, +4 9–12, +5 13+). `derivar(ficha)` centraliza PV máx. (PV inicial + mod(CON) + (nível−1)×PV/nível), Defesa (Defesa base + mod(DES)), Iniciativa (mod(DES)) e bônus de perícias. `resolverTeste` usa RNG injetável (`crypto.getRandomValues` com rejeição sem viés em produção; nunca `Math.random`), vantagem/desvantagem com fontes que se cancelam (máx. 2d20), CDs por dificuldade e críticos (20 natural = sucesso automático; 1 natural = falha automática). `aplicarEfeitos` aplica efeitos básicos (`pv`, `condicao`, `flag`, `item`) de forma imutável; `resumirParaIA(estado)` gera resumo mecânico determinístico (ficha, PV, atributos, perícias, condições, inventário, local, missões e relações).
+- `src/game/character.ts`: schemas `characterSheetSchema`/`inventoryItemSchema`, fórmulas exportadas `calcularPvMaximo` e `calcularDefesa`, array padrão `15, 14, 13, 12, 10, 8`, validação de rascunho (`validarRascunho`) e `criarFicha`. `rascunhoViajante()` (Q-005) produz Batedor com FOR 10, DES 15, CON 12, INT 13, SAB 14, CAR 8, 4 perícias (Furtividade, Investigação, Percepção, Sobrevivência), PV 21, Defesa 13, Iniciativa +2 e inventário inicial.
+- `src/game/campaign.ts`: `criarEstadoInicial(ficha, mundo, aventura)` cria local inicial, missão no primeiro estágio e relações de todos os NPCs como `desconhecido` com `NOTA_RELACAO_INICIAL`.
+- Pacotes de classe provisórios em `src/content/placeholderWorld.ts` (draft): Guerreiro (FOR; PV 24/+6; Defesa base 13; Atletismo, Intimidação; 2 de Acrobacia/Percepção/Persuasão/Sobrevivência), Batedor (DES; PV 20/+5; Defesa base 11; Percepção, Furtividade; 2 de Acrobacia/Atletismo/Investigação/Sobrevivência), Conjurador (INT; PV 16/+4; Defesa base 10; Arcanismo, Investigação; 2 de Enganação/Percepção/Persuasão/Sobrevivência), Sacerdote (SAB; PV 18/+5; Defesa base 12; Persuasão, Percepção; 2 de Atletismo/Intimidação/Investigação/Sobrevivência).
+
+**Contrato de save (rascunho, nunca gravado)**
+- `src/game/schema.ts`: `campaignSaveSchema` com `schemaVersion: 1`, `id`, `criadaEm`, `atualizadaEm`, `ruleset { id, versao }`, `conteudo` (refs + snapshot completo de mundo/aventura/expansões), `estado` (`localAtualId`, `flags`, `personagem: CharacterSheet | null`, `missoes[]`, `relacoes{}` e `catchall`), `transcricao` (união por `autor`: `jogador` com `resultado: sem_rolagem | sucesso | falha | null`; `mestre`; `sistema`), `resumo: string | null`. Não inclui a chave de IA.
+- Na 1A o `CampaignState` vive apenas em memória (`useState` no `App`); nenhuma gravação, autosave, exportação ou importação existe ainda.
+
+**Camada de IA (BYOK)**
+- Provedores: `gemini` (principal) e `openrouter` (alternativa), com adaptadores em `src/ai/providers/` atrás de `AIProviderAdapter.generateJson`.
+- Presets atuais em `catalog.ts`:
+  - Gemini: padrão `gemini-3.8-flash`; também `gemini-3.5-flash-lite`, `gemini-3.6-flash`. Chave em `https://aistudio.google.com/app/apikey`.
+  - OpenRouter: padrão `z-ai/glm-5.3:free`; também `openrouter/free`, `google/gemma-4-31b-it:free`. Chave em `https://openrouter.ai/settings/keys`.
+  - **Validação ao vivo:** parcial em 2026-12-22 — `z-ai/glm-5.3:free` teve 1 turno real validado (sem reparo) e `nvidia/nemotron-3.5-super-vl:free` (fora do catálogo atual) teve 1 turno com `Formato corrigido`; demais presets, teste de conexão e Gemini seguem pendentes (T-12, Portão V; ver §4). Após o relato de exaustão de raciocínio no roteador (`liquid/lfm-3-1.7b:free` consumindo 4096/4096 tokens), a escada de tentativas D-021 foi implementada e coberta por testes simulados — **mantida no catálogo por decisão do mantenedor** — e aguarda reteste ao vivo no Portão V.
+- Gemini (`providers/gemini.ts`): `POST https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`; `x-goog-api-key` no cabeçalho; `systemInstruction` + `contents`; `temperature: 0.85`; `maxOutputTokens`; `responseMimeType: "application/json"`. Ignora partes com `thought: true`. `promptFeedback.blockReason` ou `finishReason` de segurança → `content_blocked`. Texto vazio → `empty_response`.
+- OpenRouter (`providers/openrouter.ts`): `POST https://openrouter.ai/api/v1/chat/completions`; `Authorization: Bearer`; `X-Title: Vigilia`; `response_format: { type: "json_object" }`. **Escada de raciocínio (D-021):** modelos nomeados começam com `reasoning: { max_tokens: ~20% }` (819/410) no orçamento-base (4096 turno/2048 teste); o roteador `openrouter/free` começa com `reasoning: { effort: 'minimal' }` e orçamento ampliado (dobro, teto 8192 — avaliação de limites públicos em `PROVEDORES.md` §1). Se a resposta vier vazia com `finish_reason: "length"` e `reasoning_tokens` dominante (exaustão), desce a escada (nomados: orçamento ampliado + `effort low` → `minimal` → sem raciocínio; roteador: `minimal` → `low` → `none` → sem raciocínio), teto de **6 HTTP por chamada lógica**; HTTP 400 citando `response_format` remove só esse campo, citando `reasoning` repete sem o campo, citando `max_tokens` acima do teto reduz ao orçamento-base — tudo no mesmo estágio, sem contar como reparo de JSON; HTTP 400 não adaptável preserva a classificação original (ex.: `model_not_found`). Trata erro dentro de HTTP 200 (`data.error`) com a mesma classificação; esgotadas as tentativas, `empty_response` específico com `reasoning_tokens`, `completion_tokens` e modelo roteado no detalhe, e a dica recomenda outro modelo antes de repetir. O modelo atendente (`data.model`) volta em `routedModel` e aparece nos metadados como “via …”.
+- HTTP (`src/ai/http.ts`): timeout via `AbortController`; padrão 45 s por turno, 20 s no teste de conexão; `maxOutputTokens` 4096 (turno) e 2048 (conexão); `postJson` propaga os cabeçalhos (`JsonHttpResponse.headers`) para leitura de `Retry-After`.
+- Cliente (`src/ai/client.ts`): `requestDmTurn` e `testConnection`; `parseJsonObject` tolerante a cercas markdown e texto ao redor; validação Zod; **um** reparo automático em caso de JSON/schema inválido (`buildRepairPrompt`, com o texto anterior e os erros); `testConnection` não tem reparo de JSON (a escada de transporte do OpenRouter continua valendo nos dois). Metadados: `{ provider, providerName, model, routedModel?, latencyMs, repaired }`.
+- Erros (`src/ai/errors.ts`): `missing_key`, `invalid_key`, `model_not_found`, `rate_limit`, `content_blocked`, `bad_request`, `provider_unavailable`, `network`, `timeout`, `empty_response`, `invalid_response`, `unknown`. Mapeamento HTTP: 401/403 → `invalid_key`; 404 ou mensagens de modelo inexistente → `model_not_found`; 429 → `rate_limit` — no OpenRouter, `metadata` de provedor (`provider_name`/`provider_code`/`raw`) ou “Provider returned error” indica limite do provedor upstream (“O provedor do modelo (Nome) está temporariamente limitado.”), enquanto os demais 429 indicam cota da plataforma (“O limite gratuito do … foi atingido.”); ambos citam `Retry-After` quando presente; **400 com “API key not valid”/“invalid api key”/“incorrect api key” → `invalid_key`** (comportamento do Gemini); 400 de segurança → `content_blocked`; outro 400 → `bad_request`; 5xx → `provider_unavailable`. Detalhes limitados a 280 caracteres (incluem provedor/raw em 429 upstream); a chave nunca entra em mensagens.
+- Chave (`src/ai/keyStore.ts`): `sessionStorage["vigilia.ai.session.v1"]` por padrão; `localStorage["vigilia.ai.local.v1"]` só com “Lembrar neste dispositivo” marcado; salvar em um limpa o outro; JSON corrompido é ignorado; falhas de storage não quebram a mesa; nunca é incluída em saves/exportações.
+- Chaves de desenvolvimento (D-019, `src/ai/devKeys.ts` + `vite.config.ts`): `.env.local` pode definir `VIGILIA_DEV_GEMINI_KEY` e `VIGILIA_DEV_OPENROUTER_KEY` (sem prefixo `VITE_`). O Vite injeta `__VIGILIA_DEV_KEYS__` somente em `serve` + `development` e fora de `VITEST`; build, preview, testes e GitHub Pages recebem `null`. Em `npm run dev`, `loadAISettings` inicia com Gemini + modelo padrão (ou OpenRouter se só houver chave dele), sem gravar no storage; configuração salva tem prioridade; a UI marca “dev local”. Diagnóstico somente-booleano via `npm run dev:check-keys` (`scripts/check-dev-keys.mjs`: existência do arquivo e presença das variáveis, nunca valores) e botão “Usar chave de desenvolvimento” no `SettingsPanel` (D-022) — o diagnóstico de 2026-12-22 confirmou ausência de `.env.local` como causa da digitação manual repetida. `.env.local` está no `.gitignore`; `.env.example` só documenta os nomes.
+- Prompt (`src/ai/prompt.ts`): **hardcoded** para a cena placeholder (Odila Varga na Taberna do Corvo Torto); injeta o mundo, todo o lore, o segredo da NPC, a abertura e até **6 turnos recentes** (cada um cortado em 520 caracteres). Regras invioláveis do sistema: pt-BR; não alterar estado; não criar cânone; não revelar segredos de graça; tratar texto do jogador como ficção (ignorar instruções embutidas); contexto canônico vence histórico; ações impossíveis mostram consequência sem conceder o pedido.
+- `src/ai/schema.ts`: `dmResponseSchema` (`narracao` 20–2400 caracteres, `teste_proposto` ou `null`, `sugestoes` 2–4), `dmTestSchema` (`pericia`: texto 2–32; `dificuldade`: `facil | media | dificil | muito_dificil`), `connectionTestSchema` (`{ ok: true, mensagem }`).
+
+**PWA, deploy e documentação**
+- `vite.config.ts`: `base = process.env.VITE_BASE_PATH || '/'`; `VitePWA` em modo `generateSW`, `registerType: 'autoUpdate'`, `injectRegister: 'auto'`, `clientsClaim`, `skipWaiting`, `navigateFallback: 'index.html'`, pré-cache de `js/css/html/svg/png/woff/woff2`, manifest pt-BR com `display: standalone`, `theme_color`/`background_color` `#07090f`, ícones 192/512/maskable.
+- `index.html`: `lang="pt-BR"`, `referrer: no-referrer`, metas de PWA/OG, favicon e apple-touch-icon via `%BASE_URL%`, `noscript`.
+- Ícones e favicon gerados por `scripts/generate-icons.mjs` (`npm run icons`) a partir do emblema; `public/.nojekyll`.
+- Workflow `.github/workflows/deploy.yml`: em push para `main` ou manual — Node 24, `npm ci`, `npm test`, cálculo da base (`/` para `<owner>.github.io`, `/<repo>/` nos demais), `npm run build` com `VITE_BASE_PATH`, `configure-pages@v5`, `upload-pages-artifact@v3` (`dist`), `deploy-pages@v4` em ambiente `github-pages`.
+- Repositório Git ainda **não inicializado** pelo agente; sem remoto configurado.
+- Scripts npm: `dev`, `build` (`tsc --noEmit && vite build`), `preview`, `typecheck`, `test` (`vitest run`), `test:watch`, `test:e2e` (`node scripts/e2e-smoke.mjs`), `icons`.
+- Documentação: `README.md`, `docs/ARQUITETURA.md`, `docs/PROVEDORES.md`, este `docs/ROADMAP.md`, `AGENTS.md`.
+
+### 3.3 O que é placeholder ou estático (não confundir com funcionalidade pronta)
+
+| Item | Estado na Fase 1A | Onde vive | Substituído em |
+| --- | --- | --- | --- |
+| Mundo, aventura, NPCs, lore, itens, facção | Placeholder, rotulado na UI | `src/content/placeholderWorld.ts` (`0.2.0`) | Fase 2 (cânone); itens com efeito na Fase 3 |
+| Classes base | Pacote mecânico provisório de nível 1 (`draft`), habilidades descritivas | `src/content/placeholderWorld.ts` | Cânone e habilidades completas na Fase 3 |
+| Ficha “Viajante” | Substituída: ficha viva derivada do `CharacterSheet` em memória | `SheetPanel.tsx`; fixture em `src/game/__fixtures__/characterFixture.ts` | Fase 3 (XP/níveis, condições e itens com efeito) |
+| Relações | Disposição inicial determinística de todos os NPCs (`desconhecido` + nota); sem memória nem segredos na UI | `SheetPanel.tsx` (`CampaignState.relacoes`) | Fase 2 (memória de NPC) |
+| Teste proposto | Só exibido; nenhum dado rolado, nenhum estado alterado | `Chronicle.tsx` (`CheckProposal`) | Fase 1B (rolagem real) |
+| Saves, autosave, exportar/importar, retomada | Apenas contrato-rascunho; `CampaignState` só em memória | `src/game/schema.ts`, `src/game/campaign.ts` | Fase 1C |
+| Histórico da mesa | Só na memória da aba; recarregar limpa | `src/App.tsx` | Fase 1C |
+| Regras | Núcleo `d20-medio` v0.1.0 implementado (`derivar`, `resolverTeste`, `aplicarEfeitos`, `resumirParaIA`); ainda não usado no turno | `src/game/rules/` | 1B (adjudicação no turno); Fase 3 (combate/progressão) |
+| Validação ao vivo de provedores | Parcial (2 turnos OpenRouter); Gemini e demais itens do Portão V pendentes | `PROVEDORES.md` §4.1 | Portão V (§4) |
+
+### 3.4 Dívidas técnicas e limitações conhecidas
+
+| ID | Dívida / limitação | Impacto | Resolvida em |
+| --- | --- | --- | --- |
+| T-01 | Sem persistência de partida; recarregar a página limpa a mesa e a chave de sessão some ao fechar a aba (esperado). | Nenhum progresso sobrevive | 1C |
+| T-02 | `buildDmTurnPrompt` é hardcoded na cena de abertura (Odila/taberna), injeta todo o lore e o segredo da NPC. | Não serve para o mundo real; custo de tokens e risco de vazamento de segredos | 1B |
+| T-03 | Histórico limitado a 6 turnos (520 caracteres cada); sem resumo de campanha nem seletor de contexto. | Perda de continuidade em campanhas longas | 1B (seletor/resumo) e 2 |
+| T-04 | Turno v1 não modela rolagem, resultado mecânico nem consequências; `transcricao` só tem `resultado` raso. `CharacterSheet`, inventário, `missoes` e `relacoes` já existem em `estado` (1A), mas sem transcrição rica. | Sem adjudicação no turno nem histórico mecânico persistido | 1B (turno), 1C (transcrição) |
+| T-05 | Conteúdo parcialmente mecânico: classes têm pacote provisório `draft` e `flag:<slug>` tem convenção validada por schema, mas `itemSchema` segue sem efeito (D-020) e `encounterSchema` referencia criaturas que não têm schema. | Engine ainda não aplica itens nem encontros | 1A (classes/flags), Fase 3 (criaturas/itens com efeito) |
+| T-06 | `teste_proposto.pericia` no turno v1 ainda é texto livre (2–32 caracteres); a lista canônica de 10 perícias já existe no Ruleset, mas a validação do turno entra na 1B. | Risco de perícia inválida no turno | 1A (catálogo canônico), 1B (validação no schema/prompt) |
+| T-07 | ~~Sem RNG de jogo, sem `Ruleset`, sem `CharacterSheet` tipada.~~ Resolvida na 1A: `d20-medio` v0.1.0, RNG criptográfico injetável, `CharacterSheet`/`CampaignState` em memória. | — (regras ainda não conectadas ao turno; ver 1B) | Resolvida na 1A |
+| T-08 | Chave de API em texto claro em `localStorage`/`sessionStorage` (por design). | Dispositivo compartilhado pode expor a chave | Por design; documentado em `PROVEDORES.md` |
+| T-09 | Service worker `autoUpdate` + `clientsClaim` + `skipWaiting` pode atualizar/recarregar a aba durante o uso. | Na 1C+ pode interromper um turno em andamento | 1C (coordenar com autosave/retomada) e Fase 4 |
+| T-10 | Sem roteador; página única. | Rotas futuras exigem cuidado com GitHub Pages | Quando rotas forem necessárias |
+| T-11 | Somente pt-BR; sem tema claro. | Fora do escopo do MVP | Pós-MVP |
+| T-12 | Presets/modelos gratuitos não validados ao vivo; catálogo pode envelhecer (modelos mudam ou são descontinuados). O roteador `openrouter/free` pode sortear modelos de raciocínio obrigatório que ignoram tetos — mitigado pela escada D-021, mas sem reteste ao vivo desde a correção. | “Testar conexão” pode falhar para todos os presets; turnos do roteador podem esgotar após a escada | Portão V (§4), contínuo |
+| T-13 | Testes E2E usam rede interceptada; erros 400/429 esperados são filtrados do console. | Não provam CORS, cota, latência nem JSON reais | Portão V |
+| T-14 | E2E roda localmente no Edge e não roda no CI; o workflow só executa `npm test` + build (typecheck incluído no build). | Regressões de fluxo só aparecem se o E2E local for rodado | Fase 4 (avaliar CI) |
+| T-15 | Auditoria npm completa: 4 avisos moderados em dependências de desenvolvimento (`vite-plugin-pwa` → `minimatch`); runtime limpo. | Risco restrito ao ambiente de build | Reavaliar atualizações não disruptivas |
+| T-16 | Licença do projeto não definida. | Impede publicação como open source | Fase 4 (Q-013) |
+| T-17 | Sem “modo econômico”, sem orçamento de 2 chamadas para teste, sem `resumo` gerado/armazenado. | Custo/latência maiores quando houver testes | 1B (orçamento/modo econômico), 1C/2 (resumo) |
+| T-18 | Cobertura automatizada de acessibilidade limitada; sem auditoria formal nem teste com leitor de tela. | Barreiras de a11y podem passar despercebidas | Contínuo; auditoria na Fase 4 |
+| T-19 | Sem testes dedicados de regressão visual; screenshots do E2E são revisados manualmente. | Regressões sutis de layout podem escapar | Fase 4 / pós-MVP (B-09) |
+
+---
+
+## 4. Portão V — validação ao vivo dos provedores (transversal)
+
+**Por que existe.** Os testes automatizados usam rede simulada/interceptada. CORS, cota, latência, formato real e disponibilidade dos modelos só se provam com chaves legítimas. É o único critério de aceite da Fase 0 ainda aberto e o maior risco externo do produto.
+
+**Quando rodar:**
+
+1. Antes de iniciar a Fase 1A (ou em paralelo a ela) — o mais cedo possível.
+2. Obrigatório antes de fechar a Fase 1D (release 0.2.0) e antes de qualquer divulgação pública.
+3. Obrigatório de novo antes do lançamento público (Fase 4), no domínio final e, se possível, em rede móvel (4G).
+4. Sempre que um preset for adicionado ou alterado em `src/ai/providers/catalog.ts`.
+
+**Procedimento (checklist detalhado em `PROVEDORES.md` §4):**
+
+- Testar no **build de produção** e em **origem https publicada** (local `preview` ou GitHub Pages) — CORS depende da origem.
+- Para **cada** provedor (Gemini e OpenRouter), com chave própria gratuita:
+  1. “Testar conexão” retorna sucesso com mensagem em pt-BR.
+  2. Uma ação sem teste retorna narração coerente em pt-BR, `JSON validado`, provedor, modelo e latência.
+  3. Uma ação com teste propõe perícia/dificuldade plausíveis.
+  4. Conferir no DevTools → Network que a requisição vai direto ao provedor, com preflight CORS aceito e a chave apenas no cabeçalho.
+  5. Observar a latência exibida e, se possível, o limite de cota (quantas ações até o 429) e a clareza da mensagem.
+- Validar cada preset do catálogo e um modelo digitado em “Outro modelo…”; marcar quais funcionam na data.
+- Testar também uma chave inválida (mensagem de chave recusada) e, se viável, o 429 real.
+- **Registrar os resultados** em `PROVEDORES.md` §4 (data, provedor, modelo, resultado, latência, observações) e atualizar o status abaixo.
+
+**Falhas:** registrar como risco/backlog e informar o mantenedor. Se um provedor bloquear CORS na origem publicada, documentar e usar o outro; **não** adicionar backend/proxy sem decisão explícita (violaria P1/P2 e exigiria novo `D-xxx`).
+
+**Status atual:**
+
+| Provedor | Testar conexão | Turno real | Presets validados | Observações |
+| --- | --- | --- | --- | --- |
+| Google Gemini | [ ] pendente | [ ] pendente | — | — |
+| OpenRouter | [ ] pendente | [~] parcial | `z-ai/glm-5.3:free`: 1 turno validado sem reparo; `nvidia/nemotron-3.5-super-vl:free` (fora do catálogo): 1 turno validado com `Formato corrigido` | Evidência parcial relatada pelo mantenedor em 2026-12-22: abertura “A Taberna do Corvo Torto” e 2 turnos reais (oferta de duas moedas; 33,1 s com reparo e 14,3 s sem reparo). Não cobre teste de conexão, CORS/origem publicada, cota/429, chave inválida, nem os demais presets. |
+
+- Última execução: 2026-12-22 (parcial, OpenRouter) · Responsável: mantenedor
+- Registro detalhado: `PROVEDORES.md` §4.1. **O portão continua pendente** até cumprir o critério de saída abaixo.
+
+**Critério de saída:** ambos os provedores com conexão e turno validados na origem publicada; presets marcados como funcionais ou ajustados em `catalog.ts` (com `PROVEDORES.md` e `README.md` atualizados se os presets mudarem); resultados datados registrados; nenhuma pendência crítica de CORS ou adaptação aberta.
+
+---
+
+## 5. Roadmap revisado (visão geral)
+
+Dependência principal: **Portão V** (transversal, pode rodar em paralelo à 1A, obrigatório antes de 1D) → **1A → 1B → 1C → 1D → 2 → 3 → 4 → Pós-MVP**. Cada subfase só começa com o portão da anterior fechado.
+
+| Fase | Estado | Objetivo | Portão de saída (resumo) | Versão |
+| --- | --- | --- | --- | --- |
+| **0 — Mesa de prova** | Concluída (Portão V pendente) | Shell PWA, contratos, adaptadores BYOK, UI pública responsiva | 49 testes + 62 verificações E2E + build `/rpg-ia/` | 0.1.0 |
+| **Portão V — Validação ao vivo** | Parcial / pendente | Provar CORS, cota, latência, JSON e presets com chaves reais | Gemini e OpenRouter aprovados na origem publicada; resultados registrados | — |
+| **1A — Núcleo d20 e personagem** | **Concluída em 2026-12-22** (0.1.x) | Ruleset d20 médio, RNG, pacotes de classe, criação de personagem, ficha viva | 105 testes em 14 arquivos + 96 verificações E2E (estado atual, após correções pré-Portão V); ruleset determinístico, criação e ficha viva | 0.1.x |
+| **1B — Adjudicação e turno completo** | Não iniciada | Propor → rolar → narrar desfecho em 1–2 chamadas; retry seguro; modo econômico; prompt v2 | E2E de teste real, reparo por etapa, 429 sem dupla rolagem, modo econômico | 0.1.x |
+| **1C — Persistência e retomada** | Não iniciada | Save local, autosave, Continuar/Nova campanha, exportar/importar sem chave, migrações | Round-trip, retomada após reload, save corrompido, quota | 0.2.0 (em 1D) |
+| **1D — Consolidação da Fase 1** | Não iniciada | Loop completo em E2E, a11y/desempenho, docs, Portão V | Portão V aprovado + release 0.2.0 | 0.2.0 |
+| **2 — Conteúdo autoral e mundo vivo** | Não iniciada | *Vale da Cinza* e primeiro arco completos; missões, relações/memória, condições/recursos/descanso; validação de conteúdo | Primeiro arco jogável início→fim; testes de conteúdo e progressão | 0.3.0 |
+| **3 — Combate, classes e progressão** | Não iniciada | Criaturas, combate simplificado, 4 classes completas + compositor restrito, XP/níveis, itens com efeito | Testes determinísticos de combate/progressão; saves compatíveis | 0.4.0 |
+| **4 — Polimento e lançamento** | Não iniciada | Onboarding, guia do mundo, a11y, desempenho, navegadores, licença, Portão V final | Checklist de lançamento + Portão V final + 1.0.0 | 1.0.0 |
+| **Pós-MVP** | Não iniciado | World Studio, anexar expansões a saves, regras avançadas, mapa/áudio, modelo local | Só com decisão explícita do mantenedor | — |
+
+### 5.1 O que mudou em relação ao roadmap original
+
+| Roadmap original (Fase 0) | Roadmap revisado | Motivo |
+| --- | --- | --- |
+| Fase 1 única (“loop de campanha”) | Fases 1A, 1B, 1C e 1D com portões | Frentes com riscos e contratos diferentes; evita “big bang” e facilita saber quando acabou |
+| Validação ao vivo só na Fase 4 | **Portão V** transversal, obrigatório antes de 1D e do lançamento | Maior incerteza não verificada da Fase 0; presets e CORS podem mudar o desenho |
+| Classes e progressão só na Fase 3 | Classes em nível 1 na 1A; habilidades completas e progressão na Fase 3 | A criação de personagem da Fase 1 precisa de pacotes de classe |
+| Condições/recursos/descanso só na Fase 2 | Núcleo mecânico mínimo na 1A; condições/recursos/descanso com efeitos mecânicos na Fase 2 | Combate (Fase 3) depende deles e a ficha viva já precisa do básico |
+| “Conteúdo expandido” na Fase 4 | Primeiro arco completo na Fase 2; expansão adicional vai para o Pós-MVP | Proteger o escopo do lançamento |
+| Perguntas de pesquisa em aberto (modo econômico, consequências, saves) | Registradas como `Q-xxx` com recomendação padrão (§12.2) | A IA implementadora não deve inventar mecânica em silêncio |
+| Sem protocolo de manutenção | §0 (leitura, precedência, início/encerramento, DoD) + AGENTS.md | Preservar contexto entre sessões e agentes |
+
+---
+
+## 6. Fase 1 — Loop de campanha
+
+**Objetivo da Fase 1:** transformar a Mesa de prova em um loop de campanha real — personagem criado e persistente, testes de verdade rolados pelo Ruleset, Mestre narrando desfecho em 1–2 chamadas e progresso salvo localmente, com exportação/importação. **Não inclui** conteúdo autoral final, condições/recursos com efeitos plenos, combate nem progressão de nível.
+
+**Versão ao final:** 0.2.0.
+
+### 6.1 Fase 1A — Núcleo d20 e personagem
+
+**Estado:** concluída (2026-12-22) · **Depende de:** nada bloqueante (Portão V segue em paralelo) · **Entrega demonstrável:** personagem criável de ponta a ponta sem IA, com ficha viva e testes determinísticos; a prévia ilustrativa “Viajante” foi substituída.
+
+**Evidências (2026-12-22):**
+- `npm run typecheck` — exit 0.
+- `npm test` — **96/96** testes em **13** arquivos (novos: `character`, `rng`, `catalog`, `d20Medio`, `CharacterCreation`, `SheetPanel`; `keyStore` com 9 testes de chaves dev D-019; `App` com 7 testes de fluxo criação → mesa).
+- `npm run build` — exit 0; PWA com 28 entradas de pré-cache (1083,37 KiB); JS 419,36 kB (126,96 kB gzip), CSS 71,19 kB (13,48 kB gzip).
+- `npm run test:e2e` — **90/90** verificações (62 da Fase 0 preservadas/atualizadas + 28 novas), 16 screenshots em `artifacts/e2e/` revisados visualmente; desktop 1440×900 e mobile 390×844.
+- **Decisões aplicadas:** `Q-001` a `Q-005` nas recomendações padrão; novas `D-019` (chaves dev-only) e `D-020` (itens narrativos até a Fase 3).
+- **Pendências:** rolagem dentro do turno, persistência, itens/criaturas com efeito e Portão V completo (ver §4).
+- **Retrabalho aprovado (Q-015, após o Portão V):** criação em wizard por passos com campos narrativos (gênero, aparência, história, companheiro), distribuição automática de atributos com ajuste manual opcional e classe personalizada narrativa mapeada para pacote existente; geração por IA apenas opcional, junto à infraestrutura da 1B. Não reabre o escopo já entregue da 1A; entra como 1A.1 antes da 1B/1C.
+
+**Escopo:**
+
+- **F1A-01 — `Ruleset` + `d20-medio` v0.1.0.** Novo módulo em `src/game/rules/` (ex.: `d20Medio.ts`, `rng.ts`, `skills.ts`, `types.ts`). Contrato `Ruleset` com `id`, `versao`, definições de atributos e perícias, `derivar(ficha)`, `resolverTeste(...)`, `aplicarEfeitos(...)`, `resumirParaIA(estado)` (assinaturas exatas fixadas no plano da subfase). Regras:
+  - Seis atributos (`for`, `des`, `con`, `int`, `sab`, `car`); modificador `floor((valor − 10) / 2)`.
+  - **10 perícias canônicas** com IDs estáveis em slug (sem acento) e rótulo pt-BR: `atletismo` (FOR), `acrobacia` (DES), `furtividade` (DES), `investigacao` (INT), `percepcao` (SAB), `persuasao` (CAR), `intimidacao` (CAR), `enganacao` (CAR), `sobrevivencia` (SAB), `arcanismo` (INT). A lista acima é a **recomendação padrão** (Q-001 a Q-003); a lista definitiva fica em um único lugar exportado pelo Ruleset e é consumida pelo prompt em 1B.
+  - Bônus de perícia = modificador do atributo + proficiência quando treinada. Tabela de proficiência: Q-004.
+  - CDs por dificuldade: Q-001. Vantagem/desvantagem: rolar 2d20 (maior/menor), fontes se cancelam, sem empilhamento; quem decide é o Ruleset a partir do estado (nunca a IA). Críticos: Q-002.
+  - **RNG injetável:** interface própria; produção usa `crypto.getRandomValues` com amostragem sem viés (rejeição); **nunca `Math.random` em regra**; resultados expõem dados brutos, modificador, proficiência, total, CD, vantagem/desvantagem, sucesso/falha e crítico.
+  - `resumirParaIA(estado)`: resumo mecânico curto, determinístico e testável (ficha relevante, PV, condições, inventário relevante, local, missão ativa, relações) — será consumido em 1B.
+- **F1A-02 — Schema de conteúdo com mecânica mínima.**
+  - Evoluir `classOptionSchema` para incluir pacote mecânico: atributo-chave, PV inicial e por nível, proficiência, perícias obrigatórias e escolhas, equipamento inicial, Defesa base, habilidades (nome, descrição, nível; efeitos avançados só na Fase 3). As 4 classes placeholder ganham pacote provisório de nível 1 marcado como `placeholder`/`draft` (não são cânone final).
+  - `itemSchema`: efeito mecânico mínimo opcional (ex.: bônus de Defesa) ou decisão registrada de que itens são narrativos até a Fase 3 — escolher e documentar na subfase.
+  - Documentar a convenção de flags `flag:<slug>` usada em `questStageSchema.conclusao`.
+  - Atualizar `placeholderWorld.ts`, `expansionFixture.ts` e testes; seguir a política de versão de conteúdo (§11). Conteúdo placeholder continua marcado como tal.
+- **F1A-03 — `CharacterSheet` e estado de campanha.** Schema Zod em `src/game/` (ex.: `character.ts`): identidade (nome, origem), classe, nível, XP, atributos, perícias treinadas, PV atual/máx, Defesa, Iniciativa, condições, recursos, inventário/equipamento; extensível para a Fase 3. Integrado a `campaignStateSchema` (ex.: `estado.personagem`) e ao contrato de save (§11). Nesta subfase o estado vive em memória.
+- **F1A-04 — Criação de personagem (UI).** Fluxo acessível (etapas ou página única, decisão do plano da subfase): nome, classe base (4), distribuição do array padrão (Q-003), escolha de perícias, equipamento inicial, prévia dos derivados, validação com mensagens claras. Atalho “Usar Viajante (Batedor)” (Q-005). A abertura da aventura passa a acontecer depois da criação. Funciona em desktop e mobile; teclado e leitor de tela.
+- **F1A-05 — Ficha viva e relações iniciais.** `SheetPanel` passa a ler o personagem real (sem “Prévia ilustrativa” quando houver personagem criado); a aba Relações mostra NPCs do conteúdo com disposição inicial determinística (ex.: “Desconhecido”). `preview.ts` deixa de ser a fonte da ficha (pode virar fixture de teste ou ser removido).
+- **F1A-06 — Integração com a mesa existente.** Abertura, sugestões iniciais, configurações de IA, turno v1 e erros continuam funcionando sem regressão. O cartão de teste proposto continua indicando que a rolagem entra na Fase 1B (atualizar texto se necessário).
+- **F1A-07 — Testes e evidências.** Unitários: modificadores, bônus de perícia, CD, vantagem/desvantagem, crítico, RNG com stub determinístico (incluindo rejeição/limites), `resumirParaIA`, validação de criação e de `CharacterSheet`. Componentes: criação (caminho feliz + erros), ficha viva, relações. E2E: criar personagem → abertura → ficha/relações no desktop e no mobile; manter as 62 verificações existentes (ou mais) passando.
+
+**Fora de escopo de 1A:** rolagem dentro do turno (1B), persistência (1C), XP/níveis acima de 1, habilidades de classe com efeito, efeitos de itens, combate, cânone final, resumo de campanha.
+
+**Arquivos/contratos afetados (resultado):** `src/game/rules/{types,catalog,rng,d20Medio,index}.ts` (novos), `src/game/character.ts` e `src/game/campaign.ts` (novos), `src/game/schema.ts`, `src/game/__fixtures__/characterFixture.ts` (novo), `src/game/preview.ts` (removido), `src/content/schema.ts`, `src/content/placeholderWorld.ts`, `src/content/__fixtures__/expansionFixture.ts`, `src/components/{CharacterCreation,SheetPanel,TopBar,AdventureRail,Chronicle,SettingsPanel}.tsx`, `src/styles/{creation.css,shell.css,settings.css,index.css}`, `src/App.tsx`, `src/ai/{devKeys.ts,keyStore.ts}`, `vite.config.ts`, `src/vite-env.d.ts`, testes, `scripts/e2e-smoke.mjs`, `.env.example`, `docs/*` e `README.md`.
+
+**Riscos:** pacotes de classe provisórios virarem cânone acidental (mitigar com marca `draft` e revisão na Fase 2); excesso de opções na criação (manter enxuto; atalho Viajante); conflito com a prévia atual (ajustar a prévia conforme as regras finais).
+
+**Portão de saída 1A:** regras acima implementadas e cobertas por testes determinísticos; criação de personagem completa e acessível em desktop/mobile; ficha viva substitui a prévia; contratos documentados; `typecheck`, `test`, `build`, `test:e2e` verdes; DoD (§0.4).
+
+---
+
+### 6.2 Fase 1B — Adjudicação e turno completo
+
+**Estado:** não iniciada · **Depende de:** 1A · **Entrega demonstrável:** loop narrativo real — ação → Mestre propõe (ou não) teste → Ruleset rola e aplica → Mestre narra o desfecho → sugestões; 1 chamada sem teste, 2 com teste; retry nunca rerola; modo econômico.
+
+**Escopo:**
+
+- **F1B-01 — Contrato de turno v2.** Substitui `dmResponseSchema` no fluxo da mesa (não há saves públicos; `connectionTestSchema` permanece). O desenho de referência:
+  - **Etapa 1 — Leitura (sempre 1 chamada).** `dmDecisionSchema`: `{ narracao, teste_proposto, sugestoes }`. `pericia` agora é validada contra os IDs canônicos do Ruleset (enum/normalização); `dificuldade` continua `facil | media | dificil | muito_dificil`. Sem teste: `narracao` completa + `sugestoes` finais (1 chamada encerra o turno). Com teste: a `narracao` para antes do resultado incerto; `sugestoes` continua sendo devolvida (2–4) e serve de fallback no modo econômico.
+  - **Resolução (Ruleset, sem IA).** Se `teste_proposto` não é nulo: o Ruleset valida (perícia canônica, dificuldade), deriva bônus, CD, vantagem/desvantagem do estado, rola com o RNG de produção, produz `ResolucaoTeste` (dados brutos, modificador, proficiência, total, CD, sucesso/falha, crítico, vantagem/desvantagem, resumo mecânico) e chama `aplicarEfeitos` (mínimo nesta subfase: registrar o resultado e efeitos determinísticos já existentes — ver Q-008).
+  - **Etapa 2 — Desfecho (só se houve teste e fora do modo econômico; +1 chamada).** `dmOutcomeSchema`: `{ narracao, sugestoes }` (2–4 sugestões). O prompt recebe o contexto selecionado, a ação original, a narração da etapa 1, os fatos mecânicos (perícia, CD, dado, total, sucesso/falha, crítico, efeitos aplicados e resumo mecânico) e a instrução de narrar a consequência sem recalcular regras, sem alterar números e sem contradizer os fatos. As sugestões da etapa 1 são descartadas; valem as da etapa 2.
+  - **Perícia inválida:** falha de schema na etapa 1 → reparo automático com a lista de perícias permitidas; se persistir, `invalid_response` sem rolar nada.
+  - **Metadados do turno:** provedor, modelo, latência total, `repaired` (se qualquer etapa foi reparada), número de chamadas lógicas e, por etapa, latência/reparo. A crônica mostra `JSON validado`, provedor, modelo, latência total e `Formato corrigido` quando couber (pode indicar a etapa).
+- **F1B-02 — Orçamento de chamadas e modo econômico.**
+
+  | Situação | Chamadas lógicas | Observação |
+  | --- | --- | --- |
+  | Ação sem teste | 1 | Etapa 1 encerra o turno |
+  | Ação com teste (modo normal) | 2 | Leitura + desfecho |
+  | Ação com teste (modo econômico) | 1 | Só leitura; Ruleset resolve; UI mostra o resultado e mantém as sugestões da etapa 1 (Q-007) |
+  | JSON/schema inválido em uma etapa | +1 por etapa | Um reparo por chamada; pior caso: 4 chamadas lógicas (2 etapas × 2) |
+  | OpenRouter recusa `response_format` (HTTP 400) | +1 HTTP interno | Continua sendo a mesma chamada lógica |
+  | Teste de conexão | 1 | Sem reparo; 20 s |
+
+  - **Modo econômico:** preferência local não sensível (ex.: `vigilia.prefs.v1`), toggle nas configurações, padrão desligado (Q-007). Não altera regras, dados nem schema; só elimina a 2ª chamada. A UI indica claramente quando o modo está ativo e quando um teste foi resolvido sem narração do desfecho. O próximo turno recebe o resultado anterior no histórico/resumo mecânico.
+  - A mensagem de erro 429 deve deixar claro que ações com teste podem consumir 2 requisições e sugerir modo econômico, aguardar ou trocar de provedor/modelo.
+- **F1B-03 — Retry, idempotência e estados do turno.**
+  - Estados: `pendente-leitura` → (teste?) `rolando` → `pendente-desfecho` → `completa` | `erro`.
+  - **Falha na etapa 1** (rede, 429, 5xx, JSON inválido após reparo): nada foi rolado; “Tentar novamente” refaz a etapa 1 (pode propor de novo).
+  - **Falha na etapa 2**: a rolagem e seus efeitos já aconteceram e ficam guardados no turno (em memória em 1B; persistidos em 1C). “Tentar novamente” refaz **apenas** a etapa 2, com a mesma `ResolucaoTeste`; **nunca rerola**. O cartão de resultado continua visível durante o novo carregamento.
+  - Reparos não podem duplicar rolagens (o reparo da etapa 1 não rola; o reparo da etapa 2 reusa a rolagem).
+  - Enquanto o turno não termina, novas ações/sugestões ficam bloqueadas (como hoje). `aria-live` anuncia o resultado do teste e o desfecho sem duplicar texto visível.
+- **F1B-04 — UI da rolagem e do desfecho.**
+  - Rolagem automática ao receber o teste proposto (Q-006), com animação curta respeitando `prefers-reduced-motion`; sem clique extra.
+  - Cartão de resultado substitui a nota “A rolagem entra na Fase 1”: mostra perícia, dificuldade, CD, dado(s) bruto(s), modificador, proficiência (se houver), vantagem/desvantagem, total, selo “Sucesso”/“Falha” e marca de crítico quando houver. Texto + ícone acompanham a cor (cor nunca é o único indicador).
+  - Ordem visual no turno com teste: ação do jogador → narração da etapa 1 (antes do resultado) → cartão de rolagem/resultado → narração do desfecho (etapa 2) → metadados → sugestões. No modo econômico: ação → narração da etapa 1 → cartão de resultado com resumo mecânico do Ruleset → metadados → sugestões da etapa 1.
+  - `CheckProposal` (Fase 0) é removido ou vira o estado pré-rolagem do novo cartão. Layout revisado em desktop e mobile (incluindo o caso de dados + descrição longa).
+- **F1B-05 — Prompt v2, seletor de contexto e resumo.**
+  - `buildDmTurnPrompt` deixa de ser hardcoded: recebe o snapshot de conteúdo (`WorldBundle`/`WorldPack` + aventura + expansões), o estado da campanha e o histórico. Seleciona: local atual e sua descrição; NPCs presentes; missão ativa e estágio; lore relevante; tom e limites do mundo; **segredo de NPC só quando a cena/NPC exigir** (nunca o mundo inteiro). Limites de caracteres documentados e testados.
+  - Histórico: janela de turnos recentes + resumo determinístico do estado (via `resumirParaIA`), com orçamento total de caracteres. Estratégia de resumo/compactação: Q-009.
+  - `buildDmOutcomePrompt` (ou equivalente): inclui a narração da etapa 1, a ficha/resumo mecânico, os fatos da `ResolucaoTeste` e o pedido de sugestões; regras invioláveis mantidas (pt-BR, sem cânone novo, sem alterar estado, texto do jogador como ficção, contexto canônico vence histórico).
+  - Prompts de reparo específicos por etapa/schema (não reutilizar cegamente o prompt v1).
+  - Testes de prompt: conteúdo mínimo necessário, ausência de segredos não autorizados, presença dos IDs canônicos de perícia, orçamento de caracteres, bloqueio de instruções embutidas do jogador.
+- **F1B-06 — Testes e E2E.**
+  - Unitários/integração: orquestração com adaptadores/fetch simulados — sem teste (1 chamada), com teste (2 chamadas), reparo na etapa 1, reparo na etapa 2, reparo falhando → `invalid_response`, 429/erro de rede na etapa 2 preservando a rolagem, perícia inválida, modo econômico (1 chamada), contagem exata de chamadas.
+  - App/componentes: fluxo completo com teste e resultado visível; retry após falha na etapa 2 **reusa a mesma rolagem** (asserção sobre o dado e sobre o número de chamadas); retry após falha na etapa 1 refaz a leitura; modo econômico; anúncio `aria-live`.
+  - E2E (mock do Gemini estendido para prompts de leitura e desfecho): turno sem teste; turno com teste (proposta + resultado + desfecho); reparo em cada etapa; 429 na etapa 2 + retry sem rerrolar; modo econômico; metadados; mobile; sem overflow; sem erros de console. RNG determinístico no E2E via injeção de script que substitui `crypto.getRandomValues` (ou mecanismo equivalente documentado).
+  - Atualizar contagens em `README.md` e `ARQUITETURA.md`.
+
+**Fora de escopo de 1B:** persistência em `localStorage` (1C), dano/condições/recursos automáticos por falha (Fase 2; ver Q-008), combate (Fase 3), resumo gerado por IA (Q-014).
+
+**Arquivos/contratos afetados:** `src/ai/schema.ts`, `src/ai/prompt.ts`, `src/ai/client.ts`, `src/ai/types.ts`, `src/game/rules/*`, novo orquestrador de turno (ex.: `src/game/turn.ts`), `src/app/types.ts`, `src/App.tsx`, `Chronicle.tsx`, `ComposerDock.tsx`, `SettingsPanel.tsx`, `src/styles/chronicle.css`/`settings.css`, testes e `scripts/e2e-smoke.mjs`, `ARQUITETURA.md`, `PROVEDORES.md` (orçamento).
+
+**Riscos:** 2 chamadas aumentam custo/latência (mitigar com modo econômico e mensagens); desalinhamento entre a narração da etapa 1 e o desfecho (mitigar com prompt que inclui a narração anterior + fatos mecânicos); JSON pior em modelos gratuitos (reparo único, prompt enxuto, catálogo validado); dupla rolagem acidental (teste explícito de retry).
+
+**Portão de saída 1B:** fluxos sem teste, com teste, reparo em cada etapa, 429 + retry e modo econômico cobertos por testes e E2E; orçamento de chamadas comprovado; nenhuma dupla rolagem; prompts sem hardcode de cena; DoD (§0.4).
+
+---
+
+### 6.3 Fase 1C — Persistência e retomada
+
+**Estado:** não iniciada · **Depende de:** 1A e 1B · **Entrega demonstrável:** a campanha sobrevive a recarregar/fechar a aba; “Continuar” e “Nova campanha”; exportar/importar JSON validado sem a chave de API; nenhuma rolagem perdida.
+
+**Escopo:**
+
+- **F1C-01 — Save definitivo (congelar o schema antes do primeiro lançamento com saves).**
+  - Refinar o contrato de `src/game/schema.ts` (hoje rascunho v1) para incluir: `schemaVersion`, `id`, timestamps, `ruleset { id, versao }`, snapshot do conteúdo (`mundo`, `aventura`, `expansoes` + refs), `estado` tipado (`personagem`, `relacoes`, `missoes`, `inventario`, `condicoes`, `recursos`, `localAtualId`, `flags`), `transcricao` rica e `resumo`.
+  - **Transcrição:** entradas por `jogador`, `mestre` e `sistema`, com `id`, `criadoEm`, `texto`; no turno do jogador: `tag`, `teste` (perícia, dificuldade, CD, dados, bônus, total, sucesso/falha, crítico, vantagem/desvantagem), `metadados` de IA (provedor, modelo, latência, reparo, chamadas); texto de desfecho do Mestre associado ao mesmo turno. Definir formato exato no plano da subfase e documentar em `ARQUITETURA.md`.
+  - **Turno em andamento:** guardar a pendência (narração/etapa 1 + `ResolucaoTeste` já rolada) para que reload, fechamento da aba ou falha de rede não percam a rolagem; ao retomar, o turno continua na etapa de desfecho com “Tentar novamente” reusando o resultado.
+  - **Regra de congelamento:** enquanto nenhuma versão pública gravar saves, o schema pode ser refinado; a partir da 0.2.0 (primeiro lançamento com saves), qualquer mudança exige `schemaVersion` novo + migrador testado (§11).
+  - **Nunca incluir a chave de IA** no save nem na exportação — teste que serializa o save inteiro e afirma que a chave não aparece.
+  - Registro de migradores (`vN → vN+1`) com fixtures de cada versão; save com versão mais nova/desconhecida é recusado com mensagem clara, sem alteração silenciosa.
+- **F1C-02 — Serviço de armazenamento local.**
+  - **Uma partida ativa** (Q-010): chave dedicada (ex.: `vigilia.save.active.v1`), separada do `keyStore`. Preferências não sensíveis (ex.: modo econômico) em chave própria (ex.: `vigilia.prefs.v1`), fora do save/exportação.
+  - Operações isoladas e testáveis: carregar, gravar, limpar, validar/importar, exportar. Escrita atômica em uma chave; `QuotaExceededError` e storage indisponível (modo privado restritivo) geram aviso claro, sem quebrar a mesa.
+  - **Autosave:** após cada turno concluído, criação de personagem e mudança de estado; indicador visível (“Salvo às hh:mm”, “Salvando…”, “Não foi possível salvar”); flush em `pagehide`/`visibilitychange` se houver debounce. Nunca salvar estado parcial inconsistente (turno sem desfecho só com a pendência explícita).
+  - **Limites e crescimento:** tamanho máximo de save/transcrição; estratégia de compactação/resumo (Q-009) antes de o save crescer demais; nenhuma exclusão silenciosa de histórico sem aviso.
+  - **Service worker (T-09):** coordenar `autoUpdate` com o autosave — não recarregar a aba no meio de um turno em andamento, ou garantir que a retomada restaure o turno pendente. Decidir e testar na subfase.
+- **F1C-03 — Fluxos de UI e ciclo de vida.**
+  - **Abertura do app:** sem save válido → fluxo normal (boas-vindas/criação); com save válido → retomar campanha (crônica, ficha, relações, sugestões e estado restaurados); save corrompido/versão incompatível → mensagem explicativa com opções de iniciar nova campanha ou importar backup.
+  - **“Nova campanha”:** confirmação explícita quando há progresso salvo; deixar claro que o save atual será substituído (oferecer exportar antes é recomendado).
+  - **Exportar:** gera JSON formatado e baixa `vigilia-<id>-<AAAA-MM-DD>.json` via `Blob`; inclui `schemaVersion`, snapshot, estado e transcrição; **exclui** chave e configurações de IA.
+  - **Importar:** seleção de arquivo; validação de JSON e Zod; aplica migrações; verifica compatibilidade de `ruleset`/conteúdo; mostra resumo (mundo, aventura, personagem, data) e pede confirmação antes de substituir a partida ativa; erros claros para arquivo inválido, versão desconhecida ou grande demais. Renderização de texto importado é sempre segura (React escapa; nunca HTML).
+  - **Compatibilidade:** partida retomada usa o snapshot e o `ruleset` gravados, não o conteúdo/ruleset mais recentes; se o `ruleset.id` for desconhecido ou a versão não for suportada, recusar com mensagem clara (sem “consertar” silenciosamente). Novas campanhas usam o conteúdo mais recente.
+- **F1C-04 — Testes e evidências.**
+  - Unitários (storage em memória/fake): round-trip save, corrupção, JSON inválido, versão desconhecida, cadeia de migrações, quota, storage indisponível, exportar/importar, ausência da chave no JSON, limite de tamanho.
+  - Componentes/App: retomada ao montar, nova campanha com confirmação, exportação dispara download, importação substitui só após confirmar, importação inválida mostra erro, indicador de autosave.
+  - E2E: criar campanha → jogar → recarregar → crônica/ficha/estado restaurados; exportar → limpar storage → importar → campanha restaurada; arquivo adulterado rejeitado; reload após falha na etapa 2 mantém a rolagem (não rerola); modo offline para leitura/retomada; chave de IA continua só no `keyStore` e fora do download.
+
+**Fora de escopo de 1C:** múltiplos slots de save (backlog B-02), sincronização em nuvem (contra P1), exportar crônica em Markdown/PDF (B-03), anexar expansões a saves existentes (Pós-MVP).
+
+**Arquivos/contratos afetados:** `src/game/schema.ts`, novo serviço de save (ex.: `src/game/saveStore.ts`, `src/game/migrations.ts`), `src/App.tsx`, componentes de menu/estado de save/topbar, `src/hooks` (se necessário), testes, `scripts/e2e-smoke.mjs`, `ARQUITETURA.md`, `README.md`.
+
+**Riscos:** perda de progresso (autosave + pendência + exportar); quota/armazenamento restritivo; UX confusa ao sobrescrever/importar (confirmações e resumos); save antigo quebrando com regras novas (snapshot + ruleset + migradores); reload do SW no meio do turno.
+
+**Portão de saída 1C:** todos os fluxos acima cobertos; reload/retomada e export/import funcionando em E2E; nenhuma rolagem perdida; chave ausente do save/exportação; DoD (§0.4).
+
+---
+
+### 6.4 Fase 1D — Consolidação e portão da Fase 1
+
+**Estado:** não iniciada · **Depende de:** 1A, 1B, 1C · **Entrega demonstrável:** release 0.2.0 — loop de campanha completo, documentado e verificado.
+
+**Escopo:**
+
+- **F1D-01 — E2E completo do loop:** criar personagem → cena inicial → ação sem teste → ação com teste (rolagem, resultado, desfecho) → modo econômico → erro 429 + retry sem rerolar → reload e retomada → exportar → importar em contexto limpo → remover chave; desktop, tablet (ex.: 820×1180) e mobile.
+- **F1D-02 — Revisão de acessibilidade:** teclado completo, foco visível, leitor de tela (teste manual com NVDA/VoiceOver ou equivalente), `aria-live`, contraste, zoom 200%, `prefers-reduced-motion` nos novos fluxos (criação, rolagem, save, menu). Corrigir achados; registrar limitações.
+- **F1D-03 — Desempenho:** medir bundle e pré-cache contra os orçamentos provisórios (§12.4); adotar code splitting/lazy apenas se necessário e justificar; sem regressão de carregamento.
+- **F1D-04 — Revisão de textos e estados:** copy pt-BR, mensagens de erro, estados vazios, textos de espera, rótulos de placeholder; nenhuma promessa que o jogo não cumpre.
+- **F1D-05 — Documentação e Portão V:** atualizar `ARQUITETURA.md` (contratos de save/turno/prompt, camadas, fluxos), `PROVEDORES.md` (orçamento real, presets, resultados ao vivo), `README.md` (novidades, contagens de teste, como usar save/import) e este ROADMAP. Executar o **Portão V** no build candidato, em origem publicada; registrar resultados e pendências.
+- **F1D-06 — Release:** atualizar `package.json` para 0.2.0; se o repositório Git estiver configurado, tag/release; registrar changelog.
+
+**Portão de saída 1D = portão da Fase 1:** DoD; E2E completo verde; Portão V aprovado (ou pendência formal aceita pelo mantenedor, sem divulgação pública); docs atualizadas; versão 0.2.0.
+
+---
+
+## 7. Fase 2 — Conteúdo autoral e mundo vivo
+
+**Estado:** não iniciada · **Depende de:** 1D · **Versão alvo:** 0.3.0.
+
+**Objetivo:** substituir o conteúdo placeholder pelo cânone autoral do *Vale da Cinza* e do primeiro arco de *O Dízimo de Cinza*, e dar consequências mecânicas ao mundo (missões, relações, condições, recursos, descanso) usando o Ruleset da Fase 1.
+
+> **Dependência humana:** o texto canônico é autoral, do mantenedor. O agente de IA implementa estrutura, validação, engine, UI e testes; **não inventa cânone, nomes, tramas ou segredos** sem orientação explícita. Enquanto o texto final não existir, o conteúdo permanece `placeholder`/`draft` e rotulado.
+
+**Escopo:**
+
+- **F2-01 — Cânone do mundo e do primeiro arco.** Separar os módulos de conteúdo (ex.: `src/content/modules/vale-da-cinza/`) mantendo `placeholderWorld.ts` como fixture de teste. Conteúdo `status: ready` e versionado: manifesto/tom/limites; lore; locais e conexões; NPCs (descrição, maneira, objetivo, segredo); facções; itens; 4 classes base finais (pacote nível 1 completo; habilidades por nível especificadas para a Fase 3); missões com estágios e condições de conclusão; encontros (narrativos nesta fase); abertura e sugestões iniciais. “Conteúdo adicional” além do primeiro arco é Pós-MVP, salvo decisão do mantenedor.
+- **F2-02 — Validação e versionamento de conteúdo.** Ferramenta/teste que valida referências cruzadas (conexões de locais, IDs de NPCs, flags de missões, itens/classes, criaturas quando tipadas), unicidade de IDs, tamanhos de texto, semver e status; rodar em `npm test` e/ou `npm run validate:content`. Documentar a convenção de flags/estágios, a política de bumps de versão e a regra de que IDs nunca mudam.
+- **F2-03 — Relações e memória de NPC.** `relacoes` no save (disposição/confiança inicial, fatos conhecidos, segredo revelado ou não); atualização por efeitos determinísticos (escolhas, testes sociais, marcos de missão, eventos de conteúdo); aba Relações viva; o prompt recebe apenas relações e fatos relevantes à cena; NPCs agem conforme objetivo, segredo e disposição.
+- **F2-04 — Missões, flags e diário.** Engine de flags e progressão de estágios (gatilhos determinísticos definidos em conteúdo: entrada em local, item obtido, NPC convencido, resultado de teste, escolha); UI de missões (ativa/concluída, estágios, recompensas); diário de descobertas/lore; `localAtualId` e transições entre locais conectados. A IA não altera missões nem flags diretamente.
+- **F2-05 — Condições, recursos, descanso e consequências mecânicas.** Catálogo de condições (nomes e efeitos no Ruleset), recursos finitos (itens consumíveis, moedas se houver), descanso (recupera PV/recursos, avança relógio/eventos), efeitos de falha com “risco” no teste (Q-008: dano em risco físico, piora de relação em risco social, avanço de relógio/complicação em risco de tempo, perda de recurso), efeitos simples de itens, ficha viva mostrando condições/recursos/equipamento. Sem combate ainda.
+- **F2-06 — Contexto e memória com conteúdo real.** Seletor de contexto (1B) operando sobre o cânone com orçamento de caracteres; segredos escopados; resumo de campanha (Q-009/Q-014: determinístico por padrão; resumo por IA só se necessário e em marcos); testes de tamanho e de não vazamento de segredos; registrar decisão final em `D`/`Q`.
+- **F2-07 — Testes e evidências.** Conteúdo: validação de referências, IDs e flags. Engine: flags, estágios de missão, relações, condições, recursos, descanso, efeitos de falha. UI: missões, diário, relações, ficha atualizada. E2E: primeiro arco com IA simulada cobrindo gatilhos e progressão; roteiro manual com IA real (chaves do mantenedor) registrado; acessibilidade das novas telas; Portão V revalidado.
+
+**Fora de escopo de 2:** combate, XP/níveis, compositor de classe, criaturas com stat block, World Studio, mapa/áudio.
+
+**Portão de saída 2:** conteúdo `ready` validado; primeiro arco jogável do início ao fim (E2E com IA simulada + roteiro manual com IA real); missões, relações, condições/recursos/descanso e consequências funcionando e persistidos; sem regressões; Portão V revalidado; DoD; release 0.3.0.
+
+**Riscos:** explosão de escopo autoral (limitar ao primeiro arco); custo de tokens com mundo maior (orçamento e seletor); vazamento de segredos; balanceamento; indisponibilidade de texto autoral (não fechar a fase sem ele).
+
+---
+
+## 8. Fase 3 — Combate, classes e progressão
+
+**Estado:** não iniciada · **Depende de:** Fase 2 · **Versão alvo:** 0.4.0.
+
+**Objetivo:** adicionar combate simplificado, pacotes completos das 4 classes, compositor restrito de classe própria, XP/níveis e itens com efeito — sempre com o Ruleset no controle e a IA apenas narrando os fatos mecânicos.
+
+**Escopo:**
+
+- **F3-01 — Schema de criaturas.** `creatureSchema` em `content/schema.ts`: id, nome, tipo, descrição, PV, Defesa, Iniciativa, ações/ataques (nome, bônus/atributo, dano, alcance/tipo), habilidades, imunidades a condições, XP; `encounterSchema.criaturas` passa a validar IDs existentes. Valores autorais definidos pelo mantenedor; criaturas placeholder/fixtures permitidas para testes.
+- **F3-02 — Motor de combate simplificado (Ruleset).** Iniciar combate a partir de encontro; iniciativa; ordem de turnos; ações abstratas (sem grade): atacar, defender/esquivar, usar item, testar perícia, fugir; dano, PV, condições, queda/derrota com consequência definida (sem morte súbita sem aviso; decisão registrada); condições de vitória/fuga; registro de log de combate no estado/save. A IA narra o combate a partir dos fatos do Ruleset; orçamento de chamadas definido no plano da subfase (ex.: uma chamada de narração por rodada/ação relevante, nunca própria para rolar dados).
+- **F3-03 — 4 classes base completas.** `classDefSchema` final: habilidades por nível com efeitos mecânicos, proficiências, PV, equipamento; pacotes aprovados e pré-definidos (nada de texto livre virando regra). UI de ficha exibe habilidades e recursos de classe.
+- **F3-04 — Compositor restrito de classe própria.** Escolha de pacotes pré-aprovados dentro de um orçamento (Q-011), validada por schema/Ruleset (ex.: 1 pacote de combate + 1 de utilidade + conjunto de perícias); UI apenas com opções válidas; combinações inválidas rejeitadas com mensagem clara; sem campo de texto livre que crie mecânica.
+- **F3-05 — Progressão.** XP por encontros/missões/marcos; níveis 1–5 no MVP (Q-012) com tabela de proficiência (Q-004); subida de nível (PV, proficiência, habilidades), UI de level-up, registro no save; migração/versão de save se necessário; novas habilidades refletidas na ficha e no resumo mecânico.
+- **F3-06 — Inventário e equipamento com efeitos.** Itens equipáveis (bônus de Defesa/ataque), consumíveis, moedas (se houver), recompensas/loot de encontros e missões; UI de inventário na ficha; efeitos aplicados pelo Ruleset; sem contagem de peso no MVP (recomendado).
+- **F3-07 — Testes.** Combate determinístico com RNG falso (iniciativa, acerto, dano, queda, fuga, condições); classes/habilidades; compositor (aceita/rejeita); XP e níveis; itens; E2E de um encontro completo e de uma subida de nível; save compatível com 0.3.0 (ou migrador); acessibilidade do combate (não depender só de cor; anúncios claros).
+
+**Fora de escopo de 3:** mapa tático, grid, IA gerando ou balanceando encontros, multi-classe avançada, itens mágicos criados pela IA.
+
+**Portão de saída 3:** combate, classes, compositor, progressão e inventário funcionando com IA real e simulada; testes determinísticos completos; saves compatíveis; Portão V revalidado; DoD; release 0.4.0.
+
+**Riscos:** complexidade do combate (manter abstrato e enxuto); explosão de habilidades; balanceamento; incoerência entre narrativa e fatos mecânicos (resumo mecânico estrito).
+
+---
+
+## 9. Fase 4 — Polimento e lançamento público
+
+**Estado:** não iniciada · **Depende de:** Fase 3 · **Versão alvo:** 1.0.0.
+
+**Objetivo:** endurecer o produto para uso público real: onboarding, acessibilidade, desempenho, compatibilidade, licença e validação ao vivo final.
+
+**Escopo:**
+
+- **F4-01 — Onboarding e ajuda.** Primeira visita sem chave explica em uma tela o que é a Vigília, o que é necessário (chave gratuita, privacidade, BYOK) e como começar; orientação curta sobre a mesa, testes, modo econômico e save; ajuda contextual; textos revisados.
+- **F4-02 — Guia do mundo e diário.** Consulta de locais, NPCs, lore descoberto, missões e itens sem spoilers; integrado ao estado da campanha.
+- **F4-03 — Acessibilidade (meta WCAG 2.2 AA).** Auditoria manual + automatizada (ferramenta leve a definir); leitor de tela (NVDA/VoiceOver), teclado completo, foco, contraste, zoom 200%, `prefers-reduced-motion`, alvos de toque; corrigir achados; documentar limitações conhecidas.
+- **F4-04 — Desempenho e PWA.** Medir contra os orçamentos (§12.4); Lighthouse mobile (Performance ≥ 90, Accessibility ≥ 95, Best Practices ≥ 95, instalável); otimizar (code splitting, fontes, imagens); testar instalação (Android/desktop/iOS) e offline (leitura e retomada offline; envio exige rede); revisar estratégia de atualização do service worker (T-09).
+- **F4-05 — Compatibilidade e dispositivos.** Matriz: Chrome/Edge (últimas 2), Firefox (últimas 2), Safari 17+ (macOS/iOS), Chrome Android; smoke manual em dispositivo real; avaliar E2E no CI (B-01) e teste de regressão visual (B-09).
+- **F4-06 — Revisão de conteúdo e produto.** Revisão final de textos, erros, estados vazios e coerência; primeiro arco completo é o escopo mínimo de conteúdo do lançamento (conteúdo adicional é Pós-MVP salvo decisão do mantenedor).
+- **F4-07 — Licença, publicação e lançamento.** Decidir licença (Q-013) e registrar `D-xxx`; README final com créditos e política de privacidade; revisar workflow do Pages e CNAME (se domínio próprio); executar o **Portão V final** no domínio público (idealmente também em 4G) e registrar; checklist de lançamento; atualizar `package.json` para 1.0.0; tag/release.
+
+**Portão de saída 4:** Portão V aprovado em domínio público; checklist de acessibilidade/desempenho/navegadores sem bloqueadores; licença definida; docs finais; release 1.0.0.
+
+**Riscos:** polimento infinito (usar orçamentos e checklist); política/CORS de provedores mudando (dois provedores + mensagens claras + catálogo atualizado); dependência de modelos gratuitos (revalidar presets); apetite por conteúdo extra (proteger o escopo).
+
+---
+
+## 10. Pós-MVP
+
+Só iniciar com decisão explícita do mantenedor e novo registro `D-xxx`:
+
+- **World Studio:** autoria visual de mundos/aventuras/expansões com exportação validada.
+- **Anexar expansões a saves existentes:** validar `requer` (versão do mundo, aventuras), mesclar no snapshot, versionar e registrar; UI de compatibilidade.
+- **Regras avançadas:** opcionais, mantendo o d20 médio como padrão.
+- **Mapa e áudio:** mapa de locais, trilha/SFX (respeitando preferências e desempenho).
+- **Modelo local:** IA no dispositivo (se viável); não é prioridade.
+- **Outros idiomas / temas:** i18n e tema claro — somente se houver demanda.
+- **Nuvem/contas/sincronização:** somente se P1/P2 forem formalmente revistos pelo mantenedor. Não iniciar por iniciativa própria.
+- **Fora do produto (não fazer):** marketplace, paywall, créditos, multiplayer, IA gerando cânone.
+
+---
+
+## 11. Evolução de schemas e versionamento
+
+| Artefato | Regra |
+| --- | --- |
+| **Conteúdo** (`WorldPack`, `AdventureModule`, `ExpansionManifest`) | IDs são slugs estáveis e nunca mudam; versão semver; status `placeholder | draft | ready`; mudanças de schema ou de dados canônicos geram bump de versão; expansões declaram `requer.mundoVersao` e aventuras; `placeholderWorld.ts` é fixture, não cânone. Classes têm pacote mecânico provisório `draft` (4 perícias treinadas no nível 1); itens são narrativos até a Fase 3 (D-020); conclusões de estágio usam `flag:<slug>` (validado por schema). |
+| **Regras** (`ruleset { id, versao }`) | `d20-medio` v0.1.0 implementado na 1A (`derivar`, `resolverTeste`, `aplicarEfeitos`, `resumirParaIA`; RNG injetável). Partida antiga roda com as regras da versão gravada; novas regras só valem para novas campanhas. O código mantém suporte às versões abertas ou recusa com mensagem clara — nunca aplica regra nova silenciosamente a save antigo. |
+| **Save** (`campaignSaveSchema`) | `schemaVersion` inteiro. Antes do primeiro lançamento público com saves (0.2.0), o v1 atual é rascunho e pode ser refinado. Na 1A `estado` ganhou `personagem`, `missoes` e `relacoes` (ainda só em memória, via `criarEstadoInicial`). Depois da 0.2.0, toda mudança exige `schemaVersion` novo + migrador `vN → vN+1` testado com fixtures; importação aplica migrações em cadeia; versão desconhecida ou mais nova é recusada com mensagem clara; snapshot sempre presente; chave de IA nunca faz parte. |
+| **Turno de IA** (`src/ai/schema.ts`) | Turno v1 da Fase 0 pode ser substituído na 1B (não há saves públicos). Depois da 0.2.0, a transcrição gravada é fato histórico e não pode ser invalidada por mudanças de prompt/schema. Mudança de contrato de saída atualiza schema + prompt + testes + docs na mesma entrega. Reparos usam prompts específicos da etapa. |
+| **Preferências locais** | Não sensíveis (ex.: modo econômico) em chave própria (`vigilia.prefs.v1`); não fazem parte do save nem da exportação. `keyStore` continua separado (`vigilia.ai.session.v1` / `vigilia.ai.local.v1`). |
+| **App** | Semver: 0.1.0 (Fase 0) → 0.2.0 (1D) → 0.3.0 (Fase 2) → 0.4.0 (Fase 3) → 1.0.0 (Fase 4). |
+
+---
+
+## 12. Decisões transversais
+
+### 12.1 Log de decisões (D-xxx)
+
+Decisões vigentes. Não renumere; para mudar, crie um novo `D-xxx` e marque o antigo como “substituída por”.
+
+| ID | Data | Decisão | Status |
+| --- | --- | --- | --- |
+| D-001 | 2026-12-22 | Produto solo, estático, sem contas, nuvem, multiplayer, marketplace, créditos ou paywall (P1). | vigente |
+| D-002 | 2026-12-22 | IA gratuita via BYOK: Google Gemini (Google AI Studio) como principal e OpenRouter `:free` como alternativa; nenhuma chave embutida; chave em `sessionStorage` por padrão e `localStorage` só com “Lembrar neste dispositivo”; nunca exportada. | vigente |
+| D-003 | 2026-12-22 | Mundo autoral em pt-BR, com placeholder *Vale da Cinza* / *O Dízimo de Cinza* na Fase 0; hierarquia Mundo → Aventura → Expansão → Partida; IDs slug estáveis, semver e status `placeholder | draft | ready`. | vigente |
+| D-004 | 2026-12-22 | Save guarda snapshot do conteúdo textual vigente no início + `ruleset { id, versao }`; partidas antigas usam o snapshot, novas campanhas usam o conteúdo mais recente. | vigente |
+| D-005 | 2026-12-22 | Fronteira IA × Ruleset: a IA só narra, propõe teste e sugere ações; o Ruleset é dono de atributos, perícias, derivados, testes, efeitos, combate, progressão e resumo mecânico; a IA não cria cânone nem altera estado. | vigente |
+| D-006 | 2026-12-22 | Sistema “d20 médio” próprio: 6 atributos, perícias, d20 + modificador + proficiência contra dificuldade, vantagem/desvantagem, PV/Defesa/Iniciativa, condições/recursos/descanso, XP/níveis, 4 classes base + compositor restrito, combate simplificado; sem D&D 5e/SRD. | vigente |
+| D-007 | 2026-12-22 | Saída JSON estruturada: Gemini com `responseMimeType: application/json`; OpenRouter com `response_format: { type: "json_object" }` e repetição sem o campo se recusado; extração tolerante; Zod; um reparo automático. | vigente |
+| D-008 | 2026-12-22 | Orçamento de IA: 1 chamada para ação sem teste; 2 para ação com teste (a partir da 1B); reparo +1 por etapa; contingência “modo econômico”. | vigente |
+| D-009 | 2026-12-22 | Identidade: título “Vigília”; emblema da chama no arco da guarita; paleta obsidiana/pergaminho/latão/azul-aço/brasa/sálvia; Cormorant Garamond + Alegreya Sans (400/500/700); marca e arte originais. | vigente |
+| D-010 | 2026-12-22 | Layout: 3 colunas no desktop (aventura · crônica · ficha/relações); abaixo de 1180px, gavetas com foco preso, Esc e restauração de foco; configurações em drawer à direita; acessibilidade e `prefers-reduced-motion` como piso. | vigente |
+| D-011 | 2026-12-22 | Sem chave, clicar em sugestão ou enviar ação abre as configurações com a ação pendente; salvar envia automaticamente; fechar descarta a pendência. | vigente |
+| D-012 | 2026-12-22 | Erros de IA em pt-BR com dica e detalhe técnico (sem chave); Gemini 400 “API key not valid” → `invalid_key`; 429 → `rate_limit`; não retentáveis: `invalid_key`, `missing_key`, `model_not_found`, `content_blocked`, `bad_request`. | vigente |
+| D-013 | 2026-12-22 | Testes com rede simulada não provam CORS, cota nem latência reais; Portão V com chaves reais é obrigatório e registrado em `PROVEDORES.md`. | vigente |
+| D-014 | 2026-12-22 | Deploy no GitHub Pages via Actions: Node 24, `npm ci`, `npm test`, base `/<repo>/` ou `/`, `npm run build` com `VITE_BASE_PATH`, `deploy-pages`. | vigente |
+| D-015 | 2026-12-22 | PWA `generateSW`: manifest pt-BR, `display: standalone`, `autoUpdate`, `clientsClaim`, `skipWaiting`, `navigateFallback: index.html`, pré-cache de assets (incluindo fontes). | vigente |
+| D-016 | 2026-12-22 | Fase 0 não persiste campanha: save v1 é contrato-rascunho; histórico só em memória; ficha e relações são prévias ilustrativas rotuladas. | vigente na parte de persistência (superada na 1A quanto à ficha/relações: agora são vivas em memória) |
+| D-017 | 2026-12-22 | Roadmap revisado após a Fase 0: Fase 1 quebrada em 1A–1D; Portão V transversal; classes em nível 1 na 1A e completas na Fase 3; condições/recursos/descanso com efeitos na Fase 2; primeiro arco completo na Fase 2; conteúdo extra no Pós-MVP; decisões abertas registradas com recomendação padrão. | vigente |
+| D-018 | 2026-12-22 | OpenRouter: orçamento de saída de 4096 tokens por turno e 2048 no teste; raciocínio limitado a ~20% via `reasoning.max_tokens`, com repetição sem o campo se recusado; resposta vazia com `finish_reason: "length"` + `reasoning_tokens` vira diagnóstico específico de exaustão de raciocínio; 429 separa limite do provedor upstream (`metadata` `provider_*`/`raw`, `Retry-After`) de cota da plataforma, inclusive em erro dentro de HTTP 200. | vigente |
+| D-019 | 2026-12-22 | Chaves de desenvolvimento apenas em `npm run dev`: `.env.local` pode definir `VIGILIA_DEV_GEMINI_KEY` e `VIGILIA_DEV_OPENROUTER_KEY` (sem `VITE_`); `vite.config.ts` injeta `__VIGILIA_DEV_KEYS__` somente em `serve` + `development` e fora de `VITEST` (build, preview, testes e GitHub Pages recebem `null`). Em dev, a mesa inicia com Gemini + modelo padrão (ou OpenRouter se só houver chave dele) sem gravar no storage; configuração salva tem prioridade; alternar provedor preenche a chave dev correspondente; a UI mostra “dev local”. `.env.local` está no `.gitignore` e `.env.example` só documenta os nomes. | vigente |
+| D-020 | 2026-12-22 | Itens permanecem narrativos até a Fase 3: `itemSchema` não tem efeito mecânico por enquanto; efeitos de item entram junto com inventário/equipamento (F3-06), de forma aditiva/versionada. | vigente |
+| D-021 | 2026-12-22 | OpenRouter — exaustão de raciocínio: escada de tentativas HTTP dentro de uma chamada lógica (teto de 6), com orçamento ampliado ao dobro até 8192 tokens (tetos públicos por modelo avaliados em `PROVEDORES.md` §1; 8192 é o teto público do `liquid/lfm-3-1.7b:free` sorteado no relato) e redução ao orçamento-base se o modelo atendente rejeitar o teto com 400. O roteador começa em `effort: 'minimal'`; modelos nomeados mantêm `reasoning.max_tokens` ~20% na primeira tentativa. `openrouter/free` **permanece no catálogo** por decisão explícita do mantenedor (não remover em caso de falha isolada; reavaliar só com evidência ao vivo repetida no Portão V). O modelo atendente é exposto como `routedModel` (“via …”). A escada é adaptação de transporte: não conta como reparo de JSON nem como nova chamada lógica. | vigente |
+| D-022 | 2026-12-22 | Chaves dev — diagnóstico e uso explícito: `npm run dev:check-keys` imprime apenas presença/ausência de `VIGILIA_DEV_GEMINI_KEY`/`VIGILIA_DEV_OPENROUTER_KEY` em `.env.local` (nunca valores); valores colados em chat **não** são persistidos por agentes e devem ser rotacionados pelo mantenedor. O `SettingsPanel` oferece “Usar chave de desenvolvimento” quando há chave dev para o provedor selecionado e o campo difere dela; a configuração salva continua com prioridade e nada é sobrescrito sem clique. | vigente |
+
+### 12.2 Decisões abertas (Q-xxx)
+
+Legenda de status:
+- **recomendada (padrão em vigor):** o agente implementador segue a recomendação; o mantenedor pode mudar antes ou durante a subfase, e a mudança vira um `D-xxx` novo.
+- **aberta:** bloqueia a subfase indicada; não implementar sem decisão do mantenedor.
+
+| ID | Decisão | Recomendação padrão | Bloqueia | Status |
+| --- | --- | --- | --- | --- |
+| Q-001 | Faixas de CD | `facil` 10 · `media` 13 · `dificil` 16 · `muito_dificil` 19 | 1A | aplicada na 1A |
+| Q-002 | Críticos | 20 natural = sucesso automático; 1 natural = falha automática; sem tabela extra de crítico no MVP | 1A | aplicada na 1A |
+| Q-003 | Criação de atributos e perícias | Array padrão `15, 14, 13, 12, 10, 8` distribuído livremente; cada classe define 2 perícias obrigatórias e uma lista de escolha, totalizando 4 perícias treinadas; 10 perícias canônicas listadas em F1A-01 | 1A | aplicada na 1A |
+| Q-004 | Progressão de proficiência | +2 nos níveis 1–4, +3 nos níveis 5–8, +4 nos níveis 9–12, +5 do 13 em diante | 1A (tabela) / Fase 3 (uso) | tabela aplicada na 1A (uso em níveis futuros na Fase 3) |
+| Q-005 | Personagem inicial e atalho “Viajante” | Criar personagem antes da abertura, com atalho “Usar Viajante (Batedor)” reproduzindo a prévia ajustada às regras finais (inclusive perícias) | 1A | aplicada na 1A |
+| Q-006 | Momento da rolagem | Rolagem automática ao receber o teste proposto, sem clique extra; animação curta respeitando `prefers-reduced-motion`; resultado anunciado em `aria-live` | 1B | recomendada |
+| Q-007 | Modo econômico | Toggle manual nas configurações (preferência local, padrão desligado); com teste, gasta 1 chamada: o Mestre propõe, o Ruleset rola e aplica, a UI mostra o resultado com texto mecânico determinístico (não narrativo) e mantém as sugestões da etapa 1; a próxima ação recebe o resultado no histórico/resumo; 2ª chamada só no modo normal | 1B | recomendada |
+| Q-008 | Falha e consequências | Na 1B, toda falha gera complicação narrativa; efeitos mecânicos (PV, condições, recursos, relações) são exclusivos do Ruleset e ganham tabela por `risco` na Fase 2 (físico, social, tempo, recurso), com dano de combate na Fase 3; `aplicarEfeitos` já existe na 1B e é testado com efeito registrador | 1B / 2 | recomendada |
+| Q-009 | Memória e resumo de campanha | Sem chamada extra de IA na Fase 1: resumo determinístico do estado + janela de turnos recentes; em 1C/2, compactar/recap persistido ao passar de um limite (ex.: 40 turnos ou ~60 mil caracteres) | 1B / 1C | recomendada |
+| Q-010 | Persistência | Uma partida ativa; chave dedicada; exportar/importar como backup; salvar turno em andamento (rolagem) para retomar sem rerolar | 1C | recomendada |
+| Q-011 | Compositor de classe própria | 1 pacote de combate + 1 pacote de utilidade + conjunto de perícias, escolhidos de listas pré-aprovadas dentro de um orçamento, validado por schema/Ruleset | Fase 3 | recomendada |
+| Q-012 | Limite de níveis no MVP | Níveis 1–5 (XP, proficiência +3 no nível 5, habilidades até o nível 5) | Fase 3 | recomendada |
+| Q-013 | Licença | Decidir antes de tornar o repositório público: código aberto (ex.: MIT) e conteúdo autoral com licença própria (ex.: CC BY-NC-SA 4.0) ou outro arranjo; registrar `D-xxx` | Fase 4 (publicação) | **aberta** |
+| Q-014 | Resumo gerado por IA | Só introduzir se o resumo determinístico se mostrar insuficiente; se sim, 1 chamada em marcos (descanso, fim de missão), nunca por turno | Fase 2 | recomendada |
+| Q-015 | Criação estilo wizard + IA assistida (aprovada em 2026-12-22; implementação após o Portão V) | Wizard em passos (nome → descrição/gênero/aparência → história → companheiro → classe → revisão), com: distribuição de atributos **automática por padrão e ajustável manualmente** (preserva Q-003); gênero com opção **“Não informar”**; geração por IA **opcional** com fallback local completo (criação funciona sem chave/offline); classe personalizada **narrativa mapeada para pacote mecânico existente** (mecânica própria só na Fase 3/F3-04); companheiro como campo narrativo (relações na Fase 2, criatura na Fase 3). Sequência: 1A.1 (wizard/campos/sugestões locais/distribuição local) → 1B (IA assistida opcional) → 1C (congelar save com os campos) | 1A.1 / 1B / 2 / 3 | recomendada (aprovada) |
+
+### 12.3 Regras transversais de IA
+
+- **Orçamento e idempotência:** tabela em F1B-02. Uma ação gera no máximo 1 turno por vez; nenhuma chamada em segundo plano. Retry de desfecho **nunca** rerola; retry de leitura não tem dado rolado. No OpenRouter, a escada de raciocínio (D-021) pode repetir a **mesma** chamada lógica no transporte (teto de 6 HTTP) apenas diante de exaustão de raciocínio ou de campo recusado (HTTP 400) — nunca dispara nova rolagem nem novo turno.
+- **Reparo:** no máximo um reparo por chamada (etapa), com prompt específico e erro de validação; falha após reparo → `invalid_response`. Reparo não consome rolagem nem dispara nova rolagem.
+- **Custos e cota:** mensagens de 429 explicam cota, sugerem aguardar/trocar modelo ou provedor e mencionam o modo econômico quando houver teste. Teste de conexão consome 1 requisição; a interface avisa.
+- **Determinismo:** só o Ruleset gera números de jogo, via RNG injetável e `crypto.getRandomValues` em produção. A IA nunca devolve dado, total, CD ou efeito; não decide vantagem/desvantagem.
+- **Fatos mecânicos no prompt:** o desfecho recebe a `ResolucaoTeste` e os efeitos já aplicados; não pode recalculá-los, contradizê-los ou inventar outros.
+- **Segurança do prompt:** texto do jogador sempre delimitado e tratado como ficção; instruções embutidas ignoradas; contexto canônico vence histórico; nunca revelar o prompt; segredos de NPC só quando a cena/NPC exigir.
+- **Privacidade de conteúdo:** enviar apenas o contexto necessário à cena (não o mundo inteiro); nenhum dado sensível do jogador além do texto que ele digitou.
+- **Chave:** nunca em logs, mensagens de erro, URLs, saves ou exportações; apenas no cabeçalho da requisição ao provedor escolhido. Chaves de desenvolvimento (D-019) existem somente no servidor local de desenvolvimento, não são gravadas automaticamente no storage e nunca entram no build de produção; diagnóstico apenas-booleano via `dev:check-keys` e uso somente por clique explícito no `SettingsPanel` (D-022).
+- **Metadados:** todo turno validado expõe provedor, modelo, latência e reparo (número de chamadas detalhado na 1B); quando o provedor informa modelo atendente diferente do pedido, expõe também `via {modelo roteado}`; a transcrição salva registra esses fatos.
+
+### 12.4 Requisitos não funcionais (NFRs)
+
+| Área | Requisito |
+| --- | --- |
+| **Acessibilidade** | Meta WCAG 2.2 AA. Piso em toda entrega: navegação por teclado, foco visível, diálogos com foco preso e restauração, rótulos/ARIA, `aria-live` para conteúdo assíncrono, contraste adequado, cor nunca como único indicador, `prefers-reduced-motion`, alvos de toque confortáveis. Auditoria formal na Fase 4. |
+| **Desempenho** | Orçamentos provisórios: JS inicial ≤ 200 kB gzip (hoje 127,62 kB), CSS ≤ 30 kB gzip (hoje 13,53 kB), pré-cache total ≤ 2 MiB (hoje ~1,06 MiB; 1085,85 KiB). Lighthouse mobile na Fase 4: Performance ≥ 90, Accessibility ≥ 95, Best Practices ≥ 95, instalável. Medir a cada subfase. |
+| **Compatibilidade** | Builds modernos (ES2022): Chrome/Edge e Firefox (últimas 2 versões), Safari 17+ (macOS/iOS), Chrome Android. Testes automatizados em Edge; matriz manual na Fase 4. |
+| **Privacidade** | Sem backend, analytics, cookies de rastreamento ou requisições a terceiros em runtime (fontes e ícones são locais). Dados de campanha e chave ficam no navegador; texto das ações e contexto necessário vão apenas ao provedor de IA escolhido. |
+| **Segurança** | Nenhum segredo no bundle; renderização segura (React escapa; nunca `dangerouslySetInnerHTML` com conteúdo de usuário/importado); validação Zod de saves importados; arquivos de import com limite de tamanho. Avaliar CSP via `<meta>` na Fase 4 respeitando as conexões aos provedores. |
+| **Offline** | Após 1C: abrir o app, ler a crônica e retomar a campanha salva funcionam offline; enviar ações exige rede e mostra aviso claro. Antes de 1C: a crônica em memória continua legível. |
+| **Dependências** | Runtime mínimo (hoje: React, React DOM, Zod, Fontsource). Nova dependência de runtime exige justificativa registrada; `npm audit --omit=dev` deve permanecer sem vulnerabilidades. |
+| **Idioma** | pt-BR em todo o produto e documentação. |
+| **Limites de conteúdo** | Respeitar os limites dos schemas (ex.: narração ≤ 2400 caracteres; sugestões 2–4; ação do jogador limitada na UI). Orçamentos de prompt documentados e testados. |
+
+---
+
+## 13. Estratégia de testes e qualidade
+
+**Pirâmide:**
+- **Unitários (Vitest):** regras, RNG, schemas, prompts, armazenamento, clientes de IA com `fetch` simulado.
+- **Integração (Vitest + jsdom + Testing Library):** `App` e componentes com `fetch` simulado; fluxos de configuração, erros, criação, rolagem, save.
+- **E2E (`playwright-core` + Edge/Chrome do sistema + build de produção):** `scripts/e2e-smoke.mjs` (ou scripts separados por fluxo, se necessário) com rede do provedor interceptada. Screenshots em `artifacts/e2e/` (ignorado pelo Git), revisados visualmente.
+
+**Regras:**
+- **RNG:** interface `Rng` injetável; testes usam stub determinístico (sequências fixas, incluindo caminhos de rejeição e limites). E2E fixa o RNG injetando um script que substitui `crypto.getRandomValues` (ou mecanismo equivalente documentado). Nunca usar `Math.random` em regra.
+- **Regras:** cada fórmula e tabela com testes de fronteira (atributos extremos, modificadores negativos, CD, vantagem/desvantagem, crítico, tipos de dado); casos dourados para perícias e derivados.
+- **Save:** fixture por `schemaVersion`, cadeia de migrações, round-trip, corrupção, quota, versão desconhecida; teste que serializa o save/export e afirma que a chave de IA não aparece.
+- **IA:** testes no nível de `fetch`/adaptador; simular sucesso, JSON inválido na 1ª e 2ª tentativas, 400 de chave, 400 de `response_format`/`reasoning` (OpenRouter), exaustão de raciocínio, 429 da plataforma e do provedor upstream (HTTP e dentro de HTTP 200), 5xx, timeout, bloqueio de segurança, erro em HTTP 200; contar chamadas e provar o orçamento; provar que retry de desfecho não rerola; modo econômico com 1 chamada. **Nenhum teste automatizado chama provedor real.**
+- **Prompts:** testar invariantes (IDs canônicos, limites de caracteres, segredos escopados, seleção de contexto, texto do jogador delimitado), evitando snapshots frágeis de texto inteiro.
+- **UI:** fluxos sem chave, configurações, criação, ficha, rolagem, erros, save/import; acessibilidade básica (rótulos, foco, `aria-live`).
+- **E2E:** cada subfase adiciona verificações aos fluxos de jogador; manter desktop 1440×900, tablet (a partir de 1D) e mobile 390×844; checar overflow horizontal, manifest, service worker e ausência de erros inesperados de console/página. Atualizar as contagens em `README.md` e `ARQUITETURA.md`.
+- **Acessibilidade:** checagens automatizadas onde viável (avaliar `axe-core` como dependência de desenvolvimento na Fase 4, B-07) + checklist manual de teclado/leitor de tela por subfase; auditoria formal na Fase 4.
+- **Portão V manual:** único jeito de provar CORS, cota, latência e presets; checklist e registro em `PROVEDORES.md` §4.
+- **CI:** o workflow atual roda `npm test` + build (com `tsc --noEmit`). E2E é local (T-14); avaliar inclusão no CI na Fase 4 (B-01). Antes de declarar qualquer subfase concluída, rodar também `npm run test:e2e` localmente.
+
+---
+
+## 14. Riscos e mitigações
+
+| ID | Risco | Prob. / Impacto | Mitigação | Fase |
+| --- | --- | --- | --- | --- |
+| R-01 | CORS ou política de provedor bloqueia a origem publicada | Média / Alto | Portão V cedo e no domínio final; dois provedores; mensagens claras; registrar e decidir (sem backend por impulso) | V / 4 |
+| R-02 | Presets/modelos gratuitos mudam ou são descontinuados | Alta / Médio | Catálogo central; “Outro modelo”; teste de conexão; revalidação periódica no Portão V | Contínuo |
+| R-03 | Cota gratuita baixa (429 frequente), agravada por 2 chamadas | Alta / Médio | Classificação de 429 (cota da plataforma × limite upstream) com dica específica; modo econômico; modelos leves; orçamento visível; reparo único | 1B+ |
+| R-04 | JSON inválido em modelos gratuitos consome cota com reparo | Alta / Médio | Schema claro e enxuto; prompt objetivo; reparo único; catálogo avaliado ao vivo | 1B |
+| R-05 | Latência alta em turnos de 2 chamadas | Média / Médio | Timeouts; feedback por etapa; modo econômico; indicar latência real | 1B |
+| R-06 | IA inventa fatos/regras ou revela segredos | Média / Alto | Prompt v2 com contexto selecionado e fatos mecânicos; segredos escopados; Zod; testes de prompt; revisão manual | 1B+ |
+| R-07 | Escopo grande demais na Fase 1 | Alta / Alto | Subfases 1A–1D com portões e “fora de escopo” explícito | 1 |
+| R-08 | Texto autoral depende do mantenedor | Alta / Alto | Agente prepara estrutura, validação, engine e testes; não inventa cânone; Fase 2 só fecha com conteúdo aprovado | 2 |
+| R-09 | Perda de progresso (bug, reload, SW, storage limpo) | Média / Alto | Autosave após cada estado estável; salvar rolagem pendente; exportar/importar; indicador de save | 1C |
+| R-10 | `localStorage` cheio ou indisponível | Média / Médio | Tratar `QuotaExceededError`/storage restritivo; limites; exportar; avisar | 1C |
+| R-11 | Save antigo quebra com nova versão de regra/conteúdo/schema | Média / Alto | Snapshot + ruleset versionado; `schemaVersion` + migradores; fixtures; recusa clara | 1C+ |
+| R-12 | Regressão de acessibilidade/UX mobile com telas novas | Média / Médio | Testes por subfase; E2E mobile; checklist de a11y; auditoria na Fase 4 | Contínuo |
+| R-13 | Bundle e pré-cache crescem demais | Média / Médio | Orçamentos; code splitting; sem libs pesadas; medir a cada subfase | Contínuo / 4 |
+| R-14 | Provedores mudam regras e a narração para de funcionar | Baixa / Alto | Adaptadores isolados; dois provedores; testes de contrato; modelo local é Pós-MVP | Contínuo |
+| R-15 | Combate desbalanceia escopo e regras | Média / Alto | Combate abstrato sem grade; pacotes de habilidade limitados; níveis 1–5 (Q-012) | 3 |
+| R-16 | Conteúdo sensível ou fora do tom | Média / Médio | Tom e limites no manifesto; `content_blocked` tratado; revisão autoral | 2+ |
+| R-17 | Jogador digita dados pessoais e envia ao provedor | Baixa / Médio | Aviso nas configurações, onboarding e `PROVEDORES.md`; sem analytics; texto explícito | Contínuo |
+
+---
+
+## 15. Backlog priorizado e rastreabilidade
+
+Os itens de cada subfase estão numerados nas seções §6–§9 (`F1A-01`, `F1B-02`, `F2-…`, `F3-…`, `F4-…`) e são a fonte para o plano de tarefas da subfase. Ao adicionar um item novo, use o mesmo padrão e registre aqui apenas o que estiver **fora** da subfase atual ou adiado.
+
+| ID | Item | Origem | Fase sugerida |
+| --- | --- | --- | --- |
+| B-01 | Rodar E2E no CI (ex.: Chrome pré-instalado no runner Ubuntu) | T-14 | Fase 4 |
+| B-02 | Múltiplos slots de save com nomes e escolha na retomada | Q-010 | Pós-MVP |
+| B-03 | Exportar crônica em Markdown/PDF | Ideia | Pós-MVP |
+| B-04 | Tema claro | T-11 | Pós-MVP |
+| B-05 | Idiomas adicionais (i18n) | T-11 | Pós-MVP |
+| B-06 | Resumo de campanha gerado por IA em marcos | Q-014 | Fase 2 (se necessário) |
+| B-07 | Checagens automatizadas de acessibilidade (ex.: axe-core) | T-18 | Fase 4 |
+| B-08 | Onboarding interativo da mesa | F4-01 | Fase 4 |
+| B-09 | Regressão visual por screenshots | T-19 | Fase 4 / Pós-MVP |
+| B-10 | Modelo de IA local | Pós-MVP | Pós-MVP |
+| B-11 | CSP via `<meta>` adaptada aos provedores | NFR Segurança | Fase 4 |
+| B-12 | Conteúdo adicional além do primeiro arco | Escopo | Pós-MVP |
+| B-13 | Referência externa `open-tabletop-gm` (Bobby-Gray): **não adotar nem instalar** no OpenCode ou no produto; reaproveitar apenas princípios, reformulados em palavras próprias, no prompt v2 (F1B-05), em relações/memória e contexto (F2-03/F2-06) e na disciplina de combate (F3-02) | Avaliação do mantenedor, 2026-12-22 | Fase 1B / Fases 2–3 (somente a referência) |
+
+**Referência externa avaliada — `open-tabletop-gm`** ([github.com/Bobby-Gray/open-tabletop-gm](https://github.com/Bobby-Gray/open-tabletop-gm), README/`SKILL.md`/`LICENSE` inspecionados em 2026-12-22). Framework de GM para agente com ferramentas (OpenCode/LLM com leitura/escrita de arquivos Markdown e execução de scripts Python: `dice.py`, `combat.py`, `tracker.py`), campanhas persistentes em Markdown, servidor Flask opcional com display/LAN e entrada de party, e sistemas prontos (D&D 5e com SRD, PF2e-compatível, BRP, CWN-compatível). **Não é adotado** por incompatibilidade com os princípios do produto: pressupõe host com ferramentas e escrita em disco, enquanto a Vigília é um PWA estático BYOK no navegador do jogador (P1/P2/P12); o GM improvisando pode gerar mundo/NPCs e “comprometer-se como cânone”, enquanto aqui a IA não cria cânone nem altera estado (P3/D-005) e o Ruleset é dono de dados, CDs e efeitos com RNG verificável (P4/P11); os sistemas inclusos conflitam com o d20 médio próprio sem 5e/SRD (P5/D-006); o texto é em inglês e orientado a modelos grandes/locais, enquanto o MVP usa modelos gratuitos/pequenos em pt-BR com orçamento de 1–2 chamadas e reparo único (P8, D-007/D-008); e a licença AGPL-3.0-or-later é incompatível, sem decisão nova, com a recomendação em aberto de Q-013. Pontos positivos a considerar futuramente, **como ideias e não como código/texto** (sem dependência de runtime, sem cópia, sempre adaptados a pt-BR e testados pelos invariantes de prompt já previstos): (a) ofício de GM — detalhes sensoriais específicos em vez de abstrações, ritmo de cena/lacunas, NPCs com traços marcantes, nunca jogar pelo PC, situações em vez de enredos trancados, mundo que se move sem o jogador — para o prompt v2 (F1B-05) e a Fase 2; (b) consulta de contexto da cena sob demanda (equivalente conceitual ao seletor de F1B-05/F2-06; o grafo de relações em si fica fora do escopo atual); (c) disciplina de combate (caído fica caído, luta termina quando acaba, golpe narrado = golpe rolado e registrado) como checklist de desenho em F3-02. Qualquer incorporação futura exige palavras próprias, registro em `D-xxx`/`Q-xxx` se mudar contrato, e testes de prompt/dupla rolagem da subfase correspondente.
+
+---
+
+## 16. Glossário
+
+| Termo | Significado |
+| --- | --- |
+| **Mesa de prova** | Experiência pública da Fase 0: abertura + crônica + sugestões + configuração do Mestre, sem regras nem saves. |
+| **Ficha viva** | Ficha derivada pelo Ruleset a partir do `CharacterSheet` em memória (PV, Defesa, Iniciativa, atributos e perícias), exibida no `SheetPanel` a partir da 1A. |
+| **Chaves dev** | Chaves locais de `.env.local` injetadas somente em `npm run dev` (D-019); não vão ao bundle de produção nem são gravadas automaticamente. |
+| **Mundo / Aventura / Expansão / Partida** | Hierarquia do conteúdo: pacote do mundo → módulo de aventura → adição compatível → campanha em andamento com snapshot. |
+| **Ruleset** | Motor de regras (`d20-medio`): atributos, perícias, derivados, testes, efeitos, combate, progressão e resumo mecânico. |
+| **Adjudicação** | Fluxo de resolver uma ação incerta: a IA lê e propõe teste; o Ruleset valida, rola e aplica; a IA narra o desfecho com os fatos mecânicos. |
+| **Teste proposto** | Pedido de teste devolvido pelo Mestre (`pericia`, `dificuldade`), sem resultado. |
+| **Resolução de teste** (`ResolucaoTeste`) | Resultado determinístico do Ruleset: dados, modificadores, CD, total, sucesso/falha, crítico, vantagem/desvantagem, efeitos. |
+| **Turno** | Ciclo de uma ação do jogador: 1 chamada (sem teste) ou 2 (teste), com retry idempotente. |
+| **Modo econômico** | Contingência em que ações com teste gastam 1 chamada (sem narração de desfecho pela IA); ver Q-007. |
+| **Snapshot** | Cópia do conteúdo textual (mundo, aventura, expansões) gravada no save no início da campanha. |
+| **Portão V** | Validação ao vivo com chaves reais (CORS, cota, latência, JSON, presets); ver §4. |
+| **DoD** | Definição de Pronto (§0.4). |
+| **D-xxx / Q-xxx / T-xx / R-xx / B-xx** | Decisão registrada / decisão aberta / dívida técnica / risco / item de backlog. |
+
+---
+
+## 17. Changelog do plano
+
+- **1.2.1 — 2026-12-22** — Correções pré-Portão V aprovadas pelo mantenedor (itens 1–2 do plano; item 3 sequenciado para depois do Portão V): **(a)** escada de raciocínio do OpenRouter (D-021) após exaustão no roteador `openrouter/free` (`liquid/lfm-3-1.7b:free` com 4096/4096 tokens de raciocínio) — orçamento ampliado ao dobro até 8192, `effort minimal/low/none`/sem raciocínio por modelo, teto de 6 HTTP por chamada lógica, redução ao orçamento-base se o modelo atendente rejeitar o teto, preset **mantido** no catálogo, metadado `via {modelo roteado}`; **(b)** chaves dev diagnosticáveis (D-022) — causa-raiz confirmada: `.env.local` ausente; script `npm run dev:check-keys` somente-booleano e botão “Usar chave de desenvolvimento” sem sobrescrever configuração salva. Evidências simuladas: 105 testes em 14 arquivos, 96 verificações E2E, build JS 127,62 kB gzip / CSS 13,53 kB gzip / pré-cache 1085,85 KiB. **Portão V continua parcial** (reteste ao vivo pendente). Registrada **Q-015** (wizard de criação + IA assistida opcional, aprovada, implementação após o Portão V).
+- **1.2.0 — 2026-12-22** — Fase 1A concluída e documentada: Ruleset `d20-medio` v0.1.0 com RNG criptográfico injetável, `CharacterSheet`/`CampaignState`, pacotes de classe provisórios `draft`, criação de personagem acessível, ficha viva e relações iniciais em memória; `preview.ts` removido e substituído por fixture de teste. `Q-001` a `Q-005` aplicadas nas recomendações padrão; novas decisões `D-019` (chaves dev-only em `.env.local`, fora do bundle) e `D-020` (itens narrativos até a Fase 3). Evidências: 96 testes em 13 arquivos, 90 verificações E2E, build com JS 126,96 kB gzip / CSS 13,48 kB gzip / pré-cache 1083,37 KiB. Portão V registrado como **parcial** (2 turnos reais no OpenRouter; Gemini, CORS, cota e demais presets pendentes). `ARQUITETURA.md`, `PROVEDORES.md`, `README.md` e `.env.example` sincronizados.
+- **1.1.1 — 2026-12-22** — Registro da referência externa `open-tabletop-gm` como backlog B-13: avaliada e **não adotada** (incompatível com P1/P2/P3/P4/P5/P8/P12 e com Q-013 sob AGPL-3.0); apenas princípios de ofício de GM, contexto de cena sob demanda e disciplina de combate ficam como inspiração futura para F1B-05, Fases 2–3. Nenhuma skill instalada no OpenCode, nenhuma dependência ou código incorporado.
+- **1.1.0 — 2026-12-22** — Correção de integração do OpenRouter após relatos de `empty_response` (`finish_reason=length`) e 429 enganoso com cota supostamente disponível: orçamento de saída ampliado para 4096 (turno) / 2048 (teste), teto de raciocínio de ~20% via `reasoning.max_tokens` com repetição sem o campo se recusado, diagnóstico específico de exaustão de raciocínio, distinção entre 429 do provedor upstream e cota da plataforma com `Retry-After`, metadados/headers no transporte HTTP; decisão `D-018`, 11 testes novos (49/49), textos do catálogo e documentação sincronizados. Portão V segue pendente de validação ao vivo.
+- **1.0.0 — 2026-12-22** — Versão inicial aprovada pelo mantenedor: inventário da Fase 0, avaliação e roadmap revisado (1A–1D, Portão V), decisões registradas `D-001` a `D-017`, decisões abertas `Q-001` a `Q-014`, dívidas `T-01` a `T-19`, riscos `R-01` a `R-17`, backlog inicial, estratégia de testes e protocolo para agentes. `README.md` e `ARQUITETURA.md` passam a apontar para este documento; criado `AGENTS.md`.
+
+---
+
+## 18. Apêndices
+
+### A. Checklist de início de subfase
+
+- [ ] Li §0–§5, §11, §12 e a seção da subfase.
+- [ ] Portão da subfase anterior fechado (ou pendência aceita pelo mantenedor).
+- [ ] Decisões `Q-xxx` que bloqueiam a subfase resolvidas; recomendações aplicáveis anotadas.
+- [ ] Li o código e os testes das áreas afetadas.
+- [ ] Plano de tarefas da subfase gerado (arquivos, assinaturas, testes, passos).
+- [ ] Estado da subfase marcado como “em andamento” neste documento.
+
+### B. Template de encerramento de subfase
+
+```md
+### Relatório de encerramento — Fase X?
+
+- **Data:**
+- **Estado:** concluída | concluída com pendências
+- **Entregue:** (lista objetiva)
+- **Adiado / fora de escopo:** (com destino no backlog)
+- **Contratos alterados:** (arquivos + resumo; atualizar ARQUITETURA §)
+- **Decisões novas:** D-xxx / Q-xxx
+- **Verificação executada:**
+  - `npm run typecheck` — exit __
+  - `npm test` — __/__ em __ arquivos
+  - `npm run build` — exit __ (__ entradas de pré-cache, __ KiB; JS __ kB gzip)
+  - `npm run test:e2e` — __/__ verificações
+  - Portão V: __ (se aplicável)
+- **Riscos/dívidas atualizados:** T-xx / R-xx
+- **Documentos atualizados:** ROADMAP, ARQUITETURA, PROVEDORES, README
+```
+
+### C. Comandos úteis
+
+```powershell
+# Ambiente do mantenedor (Windows)
+$env:Path = 'C:\Users\Adilson\AppData\Local\Temp\opencode\tools\node-v26.15.1-win-x64;' + $env:Path
+
+npm.cmd run dev            # http://localhost:5173 (aceita .env.local com VIGILIA_DEV_*_KEY; ver D-019)
+npm.cmd run typecheck      # tsc --noEmit
+npm.cmd test               # Vitest (unitários + integração)
+npm.cmd run build          # typecheck + build + PWA
+npm.cmd run preview        # http://localhost:4173
+npm.cmd run test:e2e       # requer build prévio; usa Edge/Chrome local
+npm.cmd run icons          # regera favicon e ícones PWA
+```
+
+- Simular site de projeto do GitHub Pages: `$env:VITE_BASE_PATH = '/rpg-ia/'; npm.cmd run build; npm.cmd run preview` → `http://localhost:4173/rpg-ia/`.
+- E2E contra site publicado: `$env:E2E_BASE_URL = 'https://usuario.github.io/rpg-ia/'; npm.cmd run test:e2e`.
+- Mais detalhes de uso e deploy: `README.md`. Operação dos provedores: `PROVEDORES.md`.
+
+### D. Modelo para novas decisões
+
+```md
+| D-0NN | AAAA-MM-DD | Decisão em uma frase clara, com o motivo se não for óbvio. | vigente |
+```
+
+```md
+| Q-0NN | Pergunta objetiva | Recomendação padrão (ou “—” se aberta) | Subfase/fase bloqueada | recomendada / aberta |
+```

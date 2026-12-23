@@ -1,0 +1,327 @@
+import { calcularDefesa, calcularPvMaximo, type CharacterSheet } from '../character';
+import type { CampaignState } from '../schema';
+import {
+  ATRIBUTOS,
+  DIFICULDADES,
+  PERICIAS,
+  atributoDef,
+  cdParaDificuldade,
+  dificuldadeDef,
+  formatarModificador,
+  modificadorAtributo,
+  periciaDef,
+  proficienciaParaNivel,
+} from './catalog';
+import { cryptoRng } from './rng';
+import type {
+  AttributeDef,
+  AttributeId,
+  CheckMode,
+  CheckOptions,
+  CheckRequest,
+  CheckResult,
+  DerivedStats,
+  DifficultyDef,
+  EfeitoMecanico,
+  Rng,
+  SkillDef,
+  SkillId,
+} from './types';
+
+export type { CheckOptions, CheckRequest, CheckResult, EfeitoMecanico } from './types';
+
+export const D20_MEDIO_ID = 'd20-medio' as const;
+export const D20_MEDIO_VERSAO = '0.1.0';
+
+export interface Ruleset {
+  readonly id: typeof D20_MEDIO_ID;
+  readonly versao: string;
+  readonly atributos: readonly AttributeDef[];
+  readonly pericias: readonly SkillDef[];
+  readonly dificuldades: readonly DifficultyDef[];
+  derivar(ficha: CharacterSheet): DerivedStats;
+  resolverTeste(pedido: CheckRequest, ficha: CharacterSheet, opcoes?: CheckOptions): CheckResult;
+  aplicarEfeitos(estado: CampaignState, efeitos: readonly EfeitoMecanico[]): CampaignState;
+  resumirParaIA(estado: CampaignState): string;
+}
+
+function fontesValidas(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.max(0, Math.trunc(value));
+}
+
+function rolarD20(rng: Rng): number {
+  const value = rng.roll(20);
+  if (!Number.isInteger(value) || value < 1 || value > 20) {
+    throw new Error(`O RNG retornou um valor inválido para d20: ${String(value)}.`);
+  }
+  return value;
+}
+
+function modoDoTeste(opcoes: CheckOptions): CheckMode {
+  // Fontes se cancelam 1 a 1 e nunca empilham: o resultado é no máximo 2d20.
+  const vantagens = fontesValidas(opcoes.vantagens);
+  const desvantagens = fontesValidas(opcoes.desvantagens);
+  if (vantagens > desvantagens) {
+    return 'vantagem';
+  }
+  if (desvantagens > vantagens) {
+    return 'desvantagem';
+  }
+  return 'normal';
+}
+
+function derivar(ficha: CharacterSheet): DerivedStats {
+  const proficiencia = proficienciaParaNivel(ficha.nivel);
+  const modificadores = Object.fromEntries(
+    ATRIBUTOS.map((atributo) => [atributo.id, modificadorAtributo(ficha.atributos[atributo.id])]),
+  ) as Record<AttributeId, number>;
+
+  const treinadas = new Set(ficha.periciasTreinadas);
+  const bonusPericias = Object.fromEntries(
+    PERICIAS.map((pericia) => [
+      pericia.id,
+      modificadores[pericia.attribute] + (treinadas.has(pericia.id) ? proficiencia : 0),
+    ]),
+  ) as Record<SkillId, number>;
+
+  const pvMaximo = calcularPvMaximo(ficha.classe, ficha.nivel, modificadores.con);
+  const defesa = calcularDefesa(ficha.classe, modificadores.des);
+  const iniciativa = modificadores.des;
+
+  return { pvMaximo, defesa, iniciativa, proficiencia, modificadores, bonusPericias };
+}
+
+function clonarEstado(estado: CampaignState): CampaignState {
+  return {
+    ...estado,
+    flags: { ...estado.flags },
+    personagem: estado.personagem
+      ? {
+          ...estado.personagem,
+          condicoes: [...estado.personagem.condicoes],
+          inventario: estado.personagem.inventario.map((item) => ({ ...item })),
+        }
+      : null,
+    missoes: estado.missoes.map((missao) => ({ ...missao })),
+    relacoes: Object.fromEntries(
+      Object.entries(estado.relacoes).map(([id, relacao]) => [id, { ...relacao }]),
+    ),
+  };
+}
+
+function aplicarEfeitos(estado: CampaignState, efeitos: readonly EfeitoMecanico[]): CampaignState {
+  let next = clonarEstado(estado);
+
+  for (const efeito of efeitos) {
+    switch (efeito.tipo) {
+      case 'pv': {
+        if (!next.personagem) {
+          break;
+        }
+        const maximo = derivar(next.personagem).pvMaximo;
+        const atual = next.personagem.pvAtual + Math.trunc(efeito.delta);
+        next = {
+          ...next,
+          personagem: {
+            ...next.personagem,
+            pvAtual: Math.min(maximo, Math.max(0, atual)),
+          },
+        };
+        break;
+      }
+      case 'condicao': {
+        if (!next.personagem) {
+          break;
+        }
+        const id = efeito.id.trim();
+        if (!id) {
+          break;
+        }
+        const possui = next.personagem.condicoes.includes(id);
+        const condicoes = efeito.adicionar
+          ? possui
+            ? next.personagem.condicoes
+            : [...next.personagem.condicoes, id]
+          : next.personagem.condicoes.filter((condicao) => condicao !== id);
+        next = { ...next, personagem: { ...next.personagem, condicoes } };
+        break;
+      }
+      case 'flag': {
+        next = { ...next, flags: { ...next.flags, [efeito.chave]: efeito.valor } };
+        break;
+      }
+      case 'item': {
+        if (!next.personagem) {
+          break;
+        }
+        const delta = Math.trunc(efeito.delta);
+        const existente = next.personagem.inventario.find(
+          (item) => (efeito.itemId ? item.id === efeito.itemId : item.nome === efeito.nome),
+        );
+        if (existente) {
+          const quantidade = existente.quantidade + delta;
+          const inventario = next.personagem.inventario
+            .map((item) =>
+              item === existente
+                ? {
+                    ...item,
+                    quantidade,
+                    equipado: efeito.equipado ?? item.equipado,
+                  }
+                : item,
+            )
+            .filter((item) => item.quantidade > 0);
+          next = { ...next, personagem: { ...next.personagem, inventario } };
+        } else if (delta > 0) {
+          const novo = {
+            ...(efeito.itemId ? { id: efeito.itemId } : {}),
+            nome: efeito.nome,
+            quantidade: delta,
+            equipado: efeito.equipado ?? false,
+          };
+          next = {
+            ...next,
+            personagem: { ...next.personagem, inventario: [...next.personagem.inventario, novo] },
+          };
+        }
+        break;
+      }
+      default: {
+        const _exhaustive: never = efeito;
+        throw new Error(`Efeito mecânico desconhecido: ${String(_exhaustive)}`);
+      }
+    }
+  }
+
+  return next;
+}
+
+function resumirParaIA(estado: CampaignState): string {
+  const linhas: string[] = [];
+
+  if (estado.personagem) {
+    const ficha = estado.personagem;
+    const derived = derivar(ficha);
+    linhas.push(
+      `Personagem: ${ficha.nome} — ${ficha.classe.nome} nível ${ficha.nivel} (${ficha.origem}); PV ${ficha.pvAtual}/${derived.pvMaximo}; Defesa ${derived.defesa}; Iniciativa ${formatarModificador(derived.iniciativa)}.`,
+    );
+    linhas.push(
+      `Atributos: ${ATRIBUTOS.map(
+        (atributo) =>
+          `${atributo.short} ${ficha.atributos[atributo.id]} (${formatarModificador(derived.modificadores[atributo.id])})`,
+      ).join(', ')}.`,
+    );
+    const treinadas = PERICIAS.filter((pericia) => ficha.periciasTreinadas.includes(pericia.id));
+    linhas.push(
+      `Perícias treinadas: ${
+        treinadas.length > 0
+          ? treinadas
+              .map((pericia) => `${pericia.label} ${formatarModificador(derived.bonusPericias[pericia.id])}`)
+              .join(', ')
+          : 'nenhuma'
+      }.`,
+    );
+    linhas.push(`Condições: ${ficha.condicoes.length > 0 ? ficha.condicoes.join(', ') : 'nenhuma'}.`);
+    linhas.push(
+      `Inventário: ${
+        ficha.inventario.length > 0
+          ? ficha.inventario
+              .map(
+                (item) =>
+                  `${item.nome}${item.quantidade > 1 ? ` x${item.quantidade}` : ''}${item.equipado ? ' (equipado)' : ''}`,
+              )
+              .join(', ')
+          : 'vazio'
+      }.`,
+    );
+  } else {
+    linhas.push('Personagem: nenhum.');
+    linhas.push('Condições: nenhuma.');
+    linhas.push('Inventário: vazio.');
+  }
+
+  linhas.push(`Local atual: ${estado.localAtualId ?? 'desconhecido'}.`);
+
+  const ativas = estado.missoes.filter((missao) => !missao.concluida);
+  linhas.push(
+    `Missões ativas: ${
+      ativas.length > 0
+        ? ativas.map((missao) => `${missao.id} (estágio ${missao.estagioAtualId ?? 'inicial'})`).join('; ')
+        : 'nenhuma'
+    }.`,
+  );
+
+  const relacoes = Object.entries(estado.relacoes)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, relacao]) => `${id}=${relacao.disposicao}`);
+  linhas.push(`Relações: ${relacoes.length > 0 ? relacoes.join(', ') : 'nenhuma'}.`);
+
+  return linhas.join('\n');
+}
+
+export function criarRulesetD20Medio(rng: Rng = cryptoRng): Ruleset {
+  return {
+    id: D20_MEDIO_ID,
+    versao: D20_MEDIO_VERSAO,
+    atributos: ATRIBUTOS,
+    pericias: PERICIAS,
+    dificuldades: DIFICULDADES,
+
+    derivar,
+
+    resolverTeste(pedido: CheckRequest, ficha: CharacterSheet, opcoes: CheckOptions = {}): CheckResult {
+      const pericia = periciaDef(pedido.pericia);
+      const atributo = atributoDef(pericia.attribute);
+      const dificuldade = dificuldadeDef(pedido.dificuldade);
+      const derived = derivar(ficha);
+
+      const modo = modoDoTeste(opcoes);
+      const usedRng = opcoes.rng ?? rng;
+      const dados =
+        modo === 'normal'
+          ? [rolarD20(usedRng)]
+          : [rolarD20(usedRng), rolarD20(usedRng)];
+      const dado =
+        modo === 'vantagem'
+          ? Math.max(...dados)
+          : modo === 'desvantagem'
+            ? Math.min(...dados)
+            : dados[0]!;
+
+      const modificador = derived.modificadores[atributo.id];
+      const proficiencia = ficha.periciasTreinadas.includes(pericia.id) ? derived.proficiencia : 0;
+      const bonus = modificador + proficiencia;
+      const total = dado + bonus;
+      const cd = cdParaDificuldade(dificuldade.id);
+
+      const critico = dado === 20 ? 'sucesso' : dado === 1 ? 'falha' : null;
+      const sucesso = dado === 20 ? true : dado === 1 ? false : total >= cd;
+
+      return {
+        pericia: pericia.id,
+        periciaLabel: pericia.label,
+        atributo: pericia.attribute,
+        dificuldade: dificuldade.id,
+        cd,
+        dados,
+        dado,
+        modificador,
+        proficiencia,
+        bonus,
+        total,
+        modo,
+        sucesso,
+        critico,
+      };
+    },
+
+    aplicarEfeitos,
+    resumirParaIA,
+  };
+}
+
+/** Instância de produção do Ruleset, com RNG criptográfico. */
+export const d20Medio: Ruleset = criarRulesetD20Medio();

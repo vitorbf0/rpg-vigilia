@@ -1,0 +1,239 @@
+# Vigília
+
+**RPG narrativo solo, em português, com Mestre de IA e mundo autoral.**  
+Dark fantasy inspirado em mecânicas de d20, com a sua própria chave gratuita de IA — sem cadastro, sem créditos, sem servidor da Vigília.
+
+> **Versão 0.1.0 (app) — Fase 1A concluída.**  
+> Esta é uma página pública e instalável (PWA). A Fase 1A adicionou o **núcleo d20** (`d20-medio` v0.1.0 com RNG verificável), a **criação de personagem** (4 classes provisórias + atalho “Usar Viajante”), a **ficha viva** e as **relações iniciais** — tudo em memória. Ainda **não é um jogo completo**: a rolagem dentro do turno entra na 1B, os saves na 1C e o fechamento da Fase 1 (0.2.0) na 1D. Veja o plano em [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+---
+
+## O que já funciona (Fase 1A)
+
+- **Criação de personagem antes da mesa**: página única com identidade, escolha entre 4 classes (Guerreiro, Batedor, Conjurador e Sacerdote — pacotes mecânicos provisórios marcados `draft`), distribuição do array padrão (15, 14, 13, 12, 10, 8) com atalho “Preencher em ordem”, escolha de 4 perícias treinadas (2 obrigatórias + 2 escolhas da classe), equipamento inicial e **prévia ao vivo** dos derivados. Atalho **“Usar Viajante (Batedor)”** preenche tudo e inicia a mesa direto. Validação acessível em pt-BR com foco no resumo de erros.
+- **Ruleset determinístico (`d20-medio` v0.1.0)**: 6 atributos, 10 perícias canônicas, 4 dificuldades (CDs 10/13/16/19), proficiência (+2 níveis 1–4), modificadores, PV/Defesa/Iniciativa centralizados em fórmulas únicas, vantagem/desvantagem sem empilhamento, 20 natural = sucesso automático e 1 natural = falha automática. RNG injetável com `crypto.getRandomValues` e rejeição sem viés nas regras (nunca `Math.random`).
+- **Ficha viva**: o painel de ficha lê o personagem real em memória — nome, classe/nível, PV atual/máximo com barra, Defesa, Iniciativa, 6 atributos com modificadores, as 10 perícias (treinadas em destaque com bônus), equipamento e botão “Criar outro personagem” (avisa que a crônica em memória será reiniciada).
+- **Relações iniciais**: a aba Relações lista todos os NPCs do mundo com disposição inicial determinística (“Desconhecido”) e a nota “Ainda não há memória deste encontro.”; segredos dos NPCs nunca aparecem na interface.
+- **Mesa de prova interativa** (preservada da Fase 0): abertura autoral em pt-BR (“A Taberna do Corvo Torto”, no mundo placeholder *Vale da Cinza*), agora exibida **depois** da criação de personagem.
+- **Mestre de IA via BYOK**: conecte sua própria chave gratuita do **Google Gemini** (via Google AI Studio, provedor principal) ou do **OpenRouter** (`:free`, alternativa). A chave fica só no seu navegador e vai direto ao provedor.
+- **Ação livre ou sugestões**: caixa de texto (Enter envia, Shift+Enter quebra linha) + 3 sugestões iniciais e, depois de cada resposta, 2–4 sugestões propostas pelo Mestre.
+- **Resposta estruturada e validada**: o Mestre devolve JSON (`narracao`, `teste_proposto`, `sugestoes`); a Vigília valida com Zod e tenta **um reparo automático** se o formato vier quebrado, exibindo `JSON validado`, provedor, modelo, latência e `Formato corrigido` quando for o caso.
+- **Teste proposto sem rolagem**: o cartão de teste mostra perícia e dificuldade e avisa que a rolagem entra na Fase 1B e que nenhum estado foi alterado.
+- **Configurações do Mestre**: troca de provedor, presets de modelos ou ID personalizado, teste de conexão real, opção “Lembrar neste dispositivo” (desmarcada por padrão) e remoção da chave.
+- **Chaves locais de desenvolvimento**: com um `.env.local` (fora do Git), `npm run dev` já inicia configurado, sem redigitar a chave a cada atualização. `build`, `preview`, testes e GitHub Pages nunca recebem essas chaves (detalhes abaixo e em [`docs/ROADMAP.md`](docs/ROADMAP.md) `D-019`).
+- **Tratamento de erros**: chave inválida (inclusive o HTTP 400 do Gemini), cota esgotada (429), limite temporário do provedor upstream no OpenRouter (também 429, com mensagem própria e sem acusar sua cota), resposta vazia por raciocínio (no OpenRouter, com novas tentativas internas automáticas com orçamento ampliado/raciocínio menor antes de mostrar o erro), modelo inexistente, bloqueio de segurança, falha de rede, timeout e JSON inválido — com mensagens em pt-BR, dica prática, detalhes técnicos e botão “Tentar novamente” quando faz sentido.
+- **Layout responsivo**: três colunas no desktop (aventura · crônica · ficha/relações); abaixo de 1180px, gavetas laterais com foco preso, Esc e restauração de foco. A criação de personagem empilha em tablet e mobile. Barra superior com status da IA, selo “dev local” quando aplicável, botão de instalar e aviso offline.
+- **PWA instalável**: manifest, ícones 192/512/maskable, service worker com pré-cache dos arquivos do app e funcionamento offline para leitura da crônica.
+- **Privacidade em primeiro lugar**: nenhuma chave embutida no bundle, nenhum backend, `referrer` desativado, chave fora de saves/exports futuros.
+
+## O que ainda é estático ou entra nas próximas subfases
+
+| Item | Estado na Fase 1A |
+| --- | --- |
+| Abertura, mundo, NPCs, lore, itens e sugestões iniciais | **Placeholder** (`0.2.0`), marcados na interface (“Conteúdo placeholder”, “Abertura autoral”); o cânone final é autoral e entra na Fase 2 |
+| Classes base e habilidades | Pacotes mecânicos **provisórios (`draft`)** de nível 1; habilidades são apenas descritivas; classes completas e efeitos na Fase 3 |
+| Itens | Apenas narrativos até a Fase 3 (decisão `D-020`) |
+| Teste proposto | Apenas exibido; **nenhum dado é rolado no turno** e nenhum estado muda — rolagem e desfecho entram na Fase 1B |
+| Relações | Mostram disposição inicial determinística; memória de NPC, mudanças de disposição e fatos conhecidos entram na Fase 2 |
+| Saves, autosave, exportar/importar JSON, retomada de campanha | Contrato `campaignSaveSchema` definido; **gravação entra na Fase 1C**. Recarregar a página volta à criação de personagem |
+| Histórico do Mestre e ficha | Só na memória da aba; persistência na Fase 1C |
+| Combate, progressão, missões com efeitos | Planejados para as Fases 2–3; os contratos e o Ruleset já existem em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) |
+| Validação ao vivo dos provedores | **Parcial** — 2 turnos reais no OpenRouter registrados em 2026-12-22; Gemini, CORS/origem publicada, cota/429 e demais presets seguem pendentes (Portão V; veja abaixo e [`docs/PROVEDORES.md`](docs/PROVEDORES.md) §4.1) |
+
+---
+
+## Rodando localmente
+
+Requisitos: **Node.js ≥ 22.12** (recomendado Node 24 LTS) e npm.
+
+```bash
+npm install
+npm run dev        # servidor de desenvolvimento em http://localhost:5173
+npm run build      # typecheck + build de produção em dist/
+npm run preview    # serve o build em http://localhost:4173
+```
+
+Não há `.env` obrigatório. O único parâmetro de build é `VITE_BASE_PATH` (veja [Deploy](#deploy-no-github-pages)); **nunca** coloque chaves de API em variáveis `VITE_*` — tudo que começa com `VITE_` vai para o bundle público.
+
+### Chaves locais só para desenvolvimento (opcional)
+
+Para não redigitar a chave a cada atualização em `npm run dev`, crie um `.env.local` na raiz (já ignorado pelo Git):
+
+```dotenv
+VIGILIA_DEV_GEMINI_KEY=sua-chave-gratuita-do-gemini
+VIGILIA_DEV_OPENROUTER_KEY=sua-chave-gratuita-do-openrouter
+```
+
+- Os nomes **não** têm prefixo `VITE_`. O `vite.config.ts` injeta essas chaves apenas em `serve` + `development` e fora de `VITEST`; `npm run build`, `npm run preview`, testes e GitHub Pages recebem `null`.
+- Em dev, sem configuração salva, a mesa inicia com Gemini + modelo padrão (ou OpenRouter se só houver chave dele), **sem gravar no `localStorage`/`sessionStorage`**; uma configuração salva tem prioridade. Ao trocar de provedor nas configurações, a chave dev correspondente é preenchida no formulário; a barra superior mostra “dev local”. Se o campo tiver outra chave, as configurações oferecem **“Usar chave de desenvolvimento”** (a troca só ocorre nesse clique).
+- **Depois de criar/editar o arquivo, reinicie `npm run dev`** — o Vite lê o `.env.local` só na inicialização. Para conferir sem expor valores, rode `npm run dev:check-keys` (imprime apenas presença/ausência de cada variável). Para remover no futuro: apague as linhas ou o arquivo e reinicie o servidor.
+- `.env.example` lista só os nomes, sem valores. **Nunca versione `.env.local`** nem use chaves com faturamento habilitado. Se uma chave for exposta (inclusive colada em conversa), revogue-a no provedor, crie outra e coloque-a você mesmo no arquivo.
+
+### Scripts
+
+| Comando | O que faz |
+| --- | --- |
+| `npm run dev` | Desenvolvimento com HMR (aceita as chaves `VIGILIA_DEV_*` do `.env.local`) |
+| `npm run typecheck` | `tsc --noEmit` (TypeScript estrito, `noUncheckedIndexedAccess`) |
+| `npm test` | Vitest: conteúdo, regras/RNG, personagem, IA, armazenamento de chave, erros e integração da UI (jsdom) |
+| `npm run build` | Typecheck + build Vite + geração do service worker (PWA) |
+| `npm run preview` | Serve `dist/` localmente |
+| `npm run test:e2e` | Teste de fumaça em navegador real (Playwright + Edge/Chrome) contra `vite preview` |
+| `npm run icons` | Regera favicon e ícones PWA a partir de `scripts/generate-icons.mjs` |
+| `npm run dev:check-keys` | Diagnóstico das chaves dev: existência de `.env.local` e presença das variáveis (nunca imprime valores) |
+
+### Testes
+
+- **Unitários e de integração (`npm test`)** — **105 testes em 14 arquivos**: validação dos schemas de conteúdo/save, extração e reparo de JSON, adaptadores Gemini/OpenRouter com `fetch` simulado (incluindo orçamento/raciocínio, a escada de exaustão do roteador e os dois tipos de 429 do OpenRouter), `keyStore` (9 testes, incluindo as chaves dev) e botão de chave dev (`SettingsPanel`), prompt, mapeamento de erros, regras `d20-medio` (catalog, RNG com rejeição/limites, derivados, testes, vantagens/desvantagens, críticos, efeitos e resumo), `character` (validação, fórmulas, Viajante), ficha viva (`SheetPanel`), criação (`CharacterCreation`) e fluxo completo do `App` (criação → mesa → ficha → relações; reparo; 429 e retry; teste de conexão; lembrar/remover chave).
+- **Fumaça em navegador real (`npm run test:e2e`)** — sobe o build de produção e abre o **Microsoft Edge** (ou Chrome/Chromium) via `playwright-core`. Cobre desktop 1440×900 e mobile 390×844: criação (validação, 4 classes, prévia ao vivo, atalho Viajante e criação manual completa no mobile), ficha viva (PV, Defesa, Iniciativa, atributos, perícias, inventário, trocar personagem), relações iniciais, gavetas, foco, fluxo de configuração e turnos (resposta válida, reparo automático, erro 429 + retry e exaustão de raciocínio do roteador com retry interno), manifest, ícones e service worker. Roteiros de rede **interceptam** o Google Gemini e o roteador OpenRouter; nenhuma chave real é usada. São **96 verificações** e **17 screenshots** salvos em `artifacts/e2e/` (ignorado pelo Git).
+
+```bash
+npm run build && npm run test:e2e
+# Navegador em local padrão? O script procura Edge/Chrome. Para apontar outro:
+# PowerShell: $env:E2E_BROWSER_PATH = 'C:\caminho\para\chrome.exe'; npm run test:e2e
+# Contra um site já publicado: $env:E2E_BASE_URL = 'https://usuario.github.io/rpg-ia/'; npm run test:e2e
+```
+
+> O teste E2E **simula** o provedor. Ele valida o app, não o CORS, a cota nem a latência reais do Gemini/OpenRouter. Essa validação é manual, com a sua chave — veja a seção seguinte.
+
+---
+
+## Configurando o Mestre de IA (grátis, com sua chave)
+
+1. **Obtenha uma chave gratuita** no provedor escolhido:
+   - **Google Gemini (principal):** crie em <https://aistudio.google.com/app/apikey>, de preferência em um projeto **sem faturamento**. A chave costuma começar com `AIza`.
+   - **OpenRouter (alternativa):** crie em <https://openrouter.ai/settings/keys>. A chave começa com `sk-or-`. Os modelos usados têm sufixo `:free`.
+2. Na Vigília, clique em **Configurar Mestre** (barra superior) ou **Configurar chave gratuita**.
+3. Escolha o provedor, cole a chave, escolha um modelo (ou “Outro modelo (digitar ID)…”) e clique em **Testar conexão**. Isso envia uma mensagem mínima em pt-BR e exige de volta um JSON `{"ok":true,"mensagem":"…"}` — consome **1 requisição lógica** da sua cota (no OpenRouter, pode haver repetições internas sem o campo recusado ou diante de exaustão de raciocínio; o teto é de 6 HTTP por chamada lógica).
+4. Clique em **Salvar e usar**. Se você clicou numa sugestão antes de configurar, o botão vira **Salvar e enviar ação** e a ação é enviada automaticamente.
+
+### Onde a chave fica guardada
+
+| Opção | Armazenamento | Some quando |
+| --- | --- | --- |
+| **Desmarcada (padrão)** | `sessionStorage` (`vigilia.ai.session.v1`) | A aba é fechada |
+| **“Lembrar neste dispositivo”** | `localStorage` (`vigilia.ai.local.v1`) | Você clica em “Remover chave” ou limpa os dados do site |
+| **Chave dev (só `npm run dev`)** | `.env.local` (fora do Git), injetada no servidor local; **não é gravada no storage** | Ao parar o servidor ou remover a linha do `.env.local` |
+
+A chave **nunca** é incluída em exports de partida (contrato das próximas fases), nem enviada a qualquer servidor além do provedor escolhido. O código inteiro roda no seu navegador; não existe backend da Vigília. Ainda assim, o texto das suas ações e o contexto do mundo são enviados ao provedor de IA para gerar a resposta — vale conhecer as políticas de dados de cada provedor (o OpenRouter, por exemplo, tem regras próprias de privacidade para modelos `:free`).
+
+### Verificação ao vivo — o que os testes automáticos não cobrem
+
+Os testes automatizados usam rede interceptada. Em 2026-12-22, o mantenedor registrou **evidência parcial** no OpenRouter: abertura autoral + 2 turnos reais validados (`nvidia/nemotron-3.5-super-vl:free` com `Formato corrigido` em 33,1 s; `z-ai/glm-5.3:free` sem reparo em 14,3 s). **O Portão V continua pendente**: faltam Google Gemini, “Testar conexão”, origem publicada/CORS, cota/429 real, chave inválida real e os demais presets. Antes de divulgar o link publicamente, faça a verificação completa com as suas chaves e, se possível, de uma rede diferente (Wi-Fi e 4G):
+
+| Verificação | Gemini | OpenRouter |
+| --- | --- | --- |
+| “Testar conexão” retorna sucesso | [ ] | [ ] |
+| CORS funciona no domínio publicado (ex.: `https://usuario.github.io/rpg-ia/`) | [ ] | [ ] |
+| Turno real retorna JSON validado, narração em pt-BR e coerência com a cena | [ ] | [ ] |
+| Latência aceitável em modelo gratuito (anote o valor do metadado) | [ ] ms | [ ] ms |
+| Cota gratuita: quantas requisições antes do 429? A mensagem de erro ficou clara? | [ ] | [ ] |
+| “Lembrar neste dispositivo” e “Remover chave” funcionam no navegador real | [ ] | [ ] |
+| Instalação como PWA funciona no seu navegador/dispositivo | [ ] | [ ] |
+
+Checklist detalhado, resultados datados, solução de problemas e como atualizar presets: [`docs/PROVEDORES.md`](docs/PROVEDORES.md).
+
+**Sobre CORS:** os dois provedores são feitos para chamadas de navegador com chave do usuário; ainda assim, CORS é uma propriedade do provedor e da origem, não algo que o frontend possa garantir. Se um deles bloquear a origem publicada, a Vigília mostra “Não foi possível alcançar o provedor” com dica sobre VPN/extensões; troque para o outro provedor e registre o ocorrido.
+
+### Cotas, custos e limites
+
+- A Vigília **não cobra nada** e não intermedia tokens: você usa a cota gratuita da sua própria conta.
+- Camadas gratuitas mudam com frequência e variam por modelo, país e conta. Podem ser bem baixas (poucas requisições por minuto/dia). No OpenRouter, um 429 pode ser da sua cota ou do provedor upstream do modelo; a Vigília diferencia os dois casos e sugere aguardar ou trocar provedor/modelo.
+- Na Fase 1A, cada ação gera **1 requisição lógica** ao provedor (mais 1 somente se o JSON precisar de reparo); a rolagem ainda não acontece no turno. Na 1B, ações com teste passarão a gastar 2 chamadas (ou 1 no modo econômico). O OpenRouter pode repetir internamente a mesma requisição sem `response_format` ou sem o controle de raciocínio se o modelo `:free` recusar um desses campos (até uma repetição por campo).
+- Os presets atuais (Gemini 3.8 Flash, Gemini 3.5 Flash-Lite, Gemini 3.6 Flash; GLM 5.3 free, `openrouter/free`, Gemma 4 31B free) ficam centralizados em [`src/ai/providers/catalog.ts`](src/ai/providers/catalog.ts). Se um modelo for descontinuado, escolha “Outro modelo” ou atualize o catálogo.
+
+---
+
+## Deploy no GitHub Pages
+
+O workflow [`deploy.yml`](.github/workflows/deploy.yml) roda a cada push em `main` (ou manualmente em **Actions → Deploy no GitHub Pages → Run workflow**):
+
+1. Crie um repositório e envie o projeto (`git init`, commit, `git branch -M main`, `git remote add origin …`, `git push -u origin main`).
+2. No GitHub, abra **Settings → Pages → Build and deployment** e escolha **Source: GitHub Actions**.
+3. O workflow roda `npm ci`, `npm test`, calcula o caminho base (`/<repositorio>/` para sites de projeto, `/` para `<usuario>.github.io`), executa `npm run build` com `VITE_BASE_PATH` e publica `dist/` com `actions/deploy-pages`. As chaves de `.env.local` não existem no runner e nunca entram no build.
+4. Acesse `https://<usuario>.github.io/<repositorio>/`.
+
+Para simular o build de um site de projeto localmente:
+
+```powershell
+$env:VITE_BASE_PATH = '/rpg-ia/'; npm run build; npm run preview
+# abra http://localhost:4173/rpg-ia/
+```
+
+Detalhes: o service worker e o manifest usam o caminho base; os ícones e o favicon são referenciados com `%BASE_URL%`; `public/.nojekyll` evita o processamento Jekyll. Em domínio próprio, configure o `CNAME` apenas se for usar um domínio próprio na aba Pages.
+
+---
+
+## Estrutura do projeto
+
+```text
+.
+├─ .github/workflows/deploy.yml    # CI + deploy no GitHub Pages
+├─ AGENTS.md                       # guia curto para agentes de IA
+├─ docs/
+│  ├─ ROADMAP.md                   # plano canônico: fases, decisões, portões, riscos, backlog
+│  ├─ ARQUITETURA.md               # núcleo de jogo, modelo de conteúdo, contratos e fronteiras
+│  └─ PROVEDORES.md                # chaves grátis, verificação ao vivo, troubleshooting
+├─ public/                         # favicon, ícones PWA, .nojekyll
+├─ scripts/
+│  ├─ generate-icons.mjs           # gera ícones com sharp
+│  └─ e2e-smoke.mjs                # teste de fumaça em navegador real (Playwright)
+├─ src/
+│  ├─ ai/                          # adaptadores, cliente, schema do turno, prompt, keyStore/devKeys, erros
+│  ├─ app/types.ts                 # tipos de estado da mesa
+│  ├─ components/                  # CharacterCreation, TopBar, AdventureRail, Chronicle, SheetPanel, SettingsPanel…
+│  ├─ content/                     # schemas Zod de Mundo/Aventura/Expansão + mundo placeholder (classes draft)
+│  ├─ game/                        # rules/ (Ruleset d20 médio), character.ts, campaign.ts, schema.ts, fixtures
+│  ├─ hooks/                       # diálogo (foco/Esc/scroll), media query, instalação PWA
+│  ├─ lib/                         # formatação de latência e tons de perícia
+│  ├─ styles/                      # tokens, base, shell, crônica, criação, configurações
+│  ├─ App.tsx                      # orquestração criação → mesa → chamadas ao Mestre
+│  └─ main.tsx                     # entrada + fontes (Cormorant Garamond, Alegreya Sans)
+├─ index.html
+├─ vite.config.ts                  # Vite + PWA (manifest/service worker) + chaves dev-only
+└─ vitest.config.ts
+```
+
+### Contratos em uma olhada
+
+- **Conteúdo** (`src/content/schema.ts`): `WorldPack` (manifesto, lore, locais, NPCs com segredo, facções, itens narrativos, classes base com pacote mecânico provisório `draft`) → `AdventureModule` (premissa, abertura autoral, sugestões iniciais, missões com estágios `flag:<slug>`, encontros) → `ExpansionManifest` (aditiva) → `WorldBundle`. IDs são slugs estáveis; versões são semver; todo conteúdo tem status `placeholder | draft | ready`.
+- **Regras** (`src/game/rules/`): `d20-medio` v0.1.0 com `derivar(ficha)`, `resolverTeste(pedido, ficha, opcoes)`, `aplicarEfeitos(estado, efeitos)` e `resumirParaIA(estado)`, RNG criptográfico injetável e catálogo único de atributos, perícias e CDs. A IA nunca calcula nem aplica regra.
+- **Personagem e campanha** (`src/game/character.ts`, `src/game/campaign.ts`): `CharacterSheet` (identidade, snapshot de classe, nível, atributos, 4 perícias treinadas, PV, Defesa, Iniciativa, condições, recursos, inventário), fórmulas `calcularPvMaximo`/`calcularDefesa`, `validarRascunho`/`criarFicha`, `rascunhoViajante` e `criarEstadoInicial` (local inicial, missões no primeiro estágio, relações `desconhecido` para todos os NPCs). Na 1A tudo vive em memória.
+- **Save** (`src/game/schema.ts`): `campaignSaveSchema` v1 guarda `ruleset { id, versao }`, um **snapshot do conteúdo textual** (mundo, aventura e expansões), `estado` (`localAtualId`, `flags`, `personagem`, `missoes`, `relacoes`) e a transcrição. Partidas existentes continuarão legíveis mesmo quando o catálogo autoral mudar; novas campanhas usam o conteúdo mais recente. A chave de IA não faz parte do save.
+- **Turno do Mestre** (`src/ai/schema.ts`): `{ narracao, teste_proposto, sugestoes }`. O Mestre **não** altera ficha, PV, inventário, missões ou relações — apenas narra, propõe no máximo um teste e sugere ações. O Ruleset é quem rola dados e aplica efeitos (conexão no turno na Fase 1B).
+- **IA** (`src/ai/`): contrato `AIProviderAdapter` com `generateJson`; Gemini usa `responseMimeType: application/json`; OpenRouter usa `response_format: { type: "json_object" }`, orçamento de 4096 tokens por turno (2048 no teste), teto de raciocínio de ~20% e nova tentativa sem o campo recusado (`response_format` ou `reasoning`) se o modelo `:free` não aceitar. Resposta vazia por raciocínio e 429 upstream têm mensagens próprias. Extração tolerante a cercas markdown, validação Zod e **um** reparo automático. Erros nunca expõem a chave.
+
+Mais detalhes de arquitetura e contratos: [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md). Plano das fases, decisões, portões e backlog: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+---
+
+## Roadmap
+
+O plano completo — estado da Fase 1A, Portão V (validação ao vivo), Fase 1 em quatro subfases, decisões registradas e abertas, riscos, backlog e critérios de saída — é mantido em [`docs/ROADMAP.md`](docs/ROADMAP.md), a fonte de verdade para as próximas fases.
+
+Resumo: **Fase 0** concluída (0.1.0) → **Portão V** (parcial: 2 turnos reais no OpenRouter; Gemini e demais itens pendentes; obrigatório antes da 1D e do lançamento) → **1A** núcleo d20 e personagem (**concluída**) → **1B** adjudicação e turno completo → **1C** persistência e retomada → **1D** consolidação (0.2.0) → **Fase 2** conteúdo autoral e mundo vivo (0.3.0) → **Fase 3** combate, classes e progressão (0.4.0) → **Fase 4** polimento e lançamento (1.0.0) → **Pós-MVP**.
+
+## Decisões e limites desta fase
+
+- **Sem multiplayer, contas, nuvem, marketplace ou paywall.** Um jogador, um navegador, sua chave.
+- **Sem dependência de D&D 5e/SRD.** O sistema é um d20 médio próprio (seis atributos, perícias, proficiência, dificuldades, vantagem/desvantagem, PV/Defesa/Iniciativa, condições, descanso, XP e classes), inspirado no gênero e não afiliado à Wizards of the Coast.
+- **Mundo autoral, IA narra, Ruleset decide.** O conteúdo atual é placeholder (`0.2.0`) e as classes têm pacotes provisórios `draft`; nada disso é cânone final. A IA não inventa cânone, não calcula regras e não altera estado.
+- **Itens narrativos até a Fase 3** (`D-020`); efeitos mecânicos de itens entram com o inventário/equipamento na Fase 3.
+- **Marca e arte originais.** O emblema é uma chama dentro de um arco de guarita; a paleta usa obsidiana, pergaminho, latão, azul-aço, brasa e sálvia. Fontes: Cormorant Garamond (display) e Alegreya Sans (interface), empacotadas via Fontsource.
+- **Acessibilidade.** Diálogos com `role="dialog"`, foco preso e restaurado, fechamento com Esc, rótulos ARIA, regiões `aria-live`, foco visível, respeito a `prefers-reduced-motion`, alvos de toque confortáveis e contraste revisado.
+- **Navegadores.** Builds modernos (ES2022): Chrome/Edge, Firefox e Safari atuais, desktop e móvel.
+
+## Próximos passos
+
+O plano detalhado (escopo, “fora de escopo”, contratos afetados, testes e portões de saída) está em [`docs/ROADMAP.md`](docs/ROADMAP.md). Em resumo:
+
+1. **Portão V — validação ao vivo (pendente):** testar Gemini e o restante do checklist do OpenRouter com chaves reais na origem publicada (CORS, cota, latência, teste de conexão, JSON e presets) e registrar os resultados em [`docs/PROVEDORES.md`](docs/PROVEDORES.md). Obrigatório antes da 1D e de qualquer divulgação pública.
+2. **Fase 1B — Adjudicação e turno completo:** Mestre propõe → Ruleset rola e aplica → Mestre narra o desfecho (1 chamada sem teste, 2 com teste), retry sem rerrolar, modo econômico, validação canônica de perícia, prompt v2 com seletor de contexto e resumo.
+3. **Fase 1C — Persistência e retomada:** save local com snapshot do conteúdo, autosave, Continuar/Nova campanha, exportar/importar JSON sem a chave e migrações.
+4. **Fase 1D — Consolidação (0.2.0):** E2E do loop completo, revisão de acessibilidade e desempenho, documentação e Portão V aprovado.
+5. **Fase 2 — Conteúdo autoral e mundo vivo:** texto canônico do *Vale da Cinza* e do primeiro arco de *O Dízimo de Cinza*, missões, relações, condições/recursos/descanso e consequências mecânicas.
+6. **Fase 3 — Combate, classes e progressão:** criaturas, combate simplificado, 4 classes completas, compositor restrito, XP/níveis e itens com efeito.
+
+---
+
+Projeto pessoal em desenvolvimento. Antes de publicar como open source, defina uma licença.

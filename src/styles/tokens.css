@@ -1,0 +1,63 @@
+:root {
+  color-scheme: dark;
+
+  /* Superfícies */
+  --bg-deep: #05070c;
+  --bg-app: #070a12;
+  --bg-rail: #080c15;
+  --bg-chronicle: #0a0f1a;
+  --bg-panel: #0c1320;
+  --bg-raised: #101827;
+  --bg-inset: #0a111d;
+  --bg-elevated: #142034;
+
+  /* Texto */
+  --parchment-50: #f5eedf;
+  --parchment-100: #e9dfcc;
+  --parchment-200: #d6c8b0;
+  --mist-300: #b4bdcf;
+  --mist-400: #929db3;
+  --mist-500: #748097;
+  --mist-600: #58657b;
+
+  /* Acentos */
+  --brass-200: #f4e2b8;
+  --brass-300: #e6c98a;
+  --brass-400: #d1a961;
+  --brass-500: #a9834a;
+  --brass-600: #7b5c32;
+  --steel-300: #a9c9e6;
+  --steel-400: #7eadd5;
+  --steel-500: #547fa7;
+  --ember-300: #f0a58f;
+  --ember-400: #df7c64;
+  --ember-500: #c25a45;
+  --sage-300: #a6d2bf;
+  --sage-400: #7fb8a1;
+  --sage-500: #588f79;
+
+  /* Linhas e sombras */
+  --line-soft: rgba(233, 223, 204, 0.07);
+  --line: rgba(233, 223, 204, 0.11);
+  --line-strong: rgba(233, 223, 204, 0.17);
+  --line-brass: rgba(209, 169, 97, 0.28);
+  --shadow-panel: 0 24px 70px rgba(0, 0, 0, 0.45);
+
+  /* Tipografia */
+  --font-display: 'Cormorant Garamond', 'Iowan Old Style', 'Palatino Linotype', Georgia, serif;
+  --font-ui: 'Alegreya Sans', 'Segoe UI', 'Helvetica Neue', Arial, sans-serif;
+
+  /* Medidas */
+  --topbar-h: 66px;
+  --rail-left-w: 252px;
+  --rail-right-w: 320px;
+  --content-max: 800px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+
+  /* Movimento */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
+}

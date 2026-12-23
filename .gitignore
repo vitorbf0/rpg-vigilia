@@ -1,0 +1,25 @@
+# Dependências e saídas de build
+node_modules/
+dist/
+dev-dist/
+coverage/
+
+# Artefatos locais de teste (screenshots do Playwright etc.)
+artifacts/
+
+# Segredos e configurações locais
+.env
+.env.*
+!.env.example
+*.local
+vbfkey.txt
+*.key
+*.pem
+
+# Sistema e editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
