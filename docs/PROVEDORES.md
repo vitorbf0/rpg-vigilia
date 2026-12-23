@@ -2,7 +2,7 @@
 
 A Vigília é um site estático com **BYOK**: você usa sua própria chave gratuita e ela vai do seu navegador direto ao provedor. Não há chave da Vigília, servidor intermediário nem cobrança.
 
-> **Status de verificação:** os adaptadores e a interface foram testados com `fetch` simulado (Vitest) e com Gemini/OpenRouter interceptados no Playwright. Em 2026-12-22, testes simulados de regressão cobriram respostas vazias por raciocínio, a **escada de tentativas** do OpenRouter (D-021, após relato real de exaustão no roteador gratuito) e os dois tipos de 429 do OpenRouter. **Há apenas evidência parcial ao vivo**, relatada pelo mantenedor em 2026-12-22: abertura autoral e 2 turnos reais validados no OpenRouter (2 modelos; ver §4.1). A correção da escada **ainda não foi retestada ao vivo**. **O Portão V continua pendente** — faltam Google Gemini, “Testar conexão”, origem publicada/CORS, cota/429, chave inválida e os demais presets (incl. o reteste do roteador após a escada). Use o checklist abaixo com a sua chave antes de divulgar o link.
+> **Status de verificação:** os adaptadores e a interface foram testados com `fetch` simulado (Vitest) e com Gemini/OpenRouter interceptados no Playwright. Em 2026-12-22, testes simulados de regressão cobriram respostas vazias por raciocínio, a **escada de tentativas** do OpenRouter (D-021, após relato real de exaustão no roteador gratuito) e os dois tipos de 429 do OpenRouter. **Evidência ao vivo parcial ampliada em 2026-12-23, na origem publicada do mantenedor** (ver §4.1): turnos reais validados nos dois provedores — OpenRouter (roteador com modelo de raciocínio sorteado devolvendo texto em 31,3 s; modelo personalizado em 19,0 s) e Gemini (todos os presets funcionais na origem publicada: `gemini-3.5-flash-lite` conexão+turno, `gemini-3.6-flash` turno+conexão, `gemini-3.8-flash` com uso bem-sucedido após um 503 transitório) —, caminhos de erro reais (`invalid_key` nos dois provedores, `model_not_found`, 429 upstream do Gemma classificado corretamente), observações dos turnos atestadas (itens 4–8) e navegador/PWA. **O Portão V continua pendente**: faltam retestes pontuais do OpenRouter (uma conexão com sucesso; GLM tomou 429 na sessão e Gemma estava limitado pelo provedor — reagendados pelo mantenedor) e os itens 10, 11 e 14 do checklist. Nada disto autoriza divulgar publicamente ainda.
 
 ## 1. Obtendo as chaves
 
@@ -70,43 +70,59 @@ Faça no site publicado (ex.: `https://<usuario>.github.io/<repo>/`) e, se poss�
 
 | # | Verificação | Gemini | OpenRouter |
 | --- | --- | --- | --- |
-| 1 | “Testar conexão” retorna “Conexão validada em …” | [ ] | [ ] |
-| 2 | Funciona no domínio do GitHub Pages (sem erro de CORS) | [ ] | [ ] |
-| 3 | Funciona em janela anônima/privada | [ ] | [ ] |
-| 4 | Uma sugestão inicial gera narração em pt-BR, `JSON validado`, provedor/modelo/latência | [ ] | [ ] |
-| 5 | A narração respeita a cena (Odila, taberna, sino) e não inventa cânone permanente | [ ] | [ ] |
-| 6 | `teste_proposto` aparece com perícia e dificuldade plausíveis e a nota de que a rolagem entra na Fase 1B | [ ] | [ ] |
-| 7 | 3 sugestões do Mestre aparecem e são clicáveis | [ ] | [ ] |
-| 8 | Ação livre longa (até 600 caracteres) e Enter/Shift+Enter funcionam | [ ] | [ ] |
-| 9 | Latência típica anotada (ms) | [ ] ms | [ ] ms |
+| 1 | “Testar conexão” retorna “Conexão validada em …” | [x] | [ ] |
+| 2 | Funciona no domínio do GitHub Pages (sem erro de CORS) | [x] | [x] |
+| 3 | Funciona em janela anônima/privada | [x] | [x] |
+| 4 | Uma sugestão inicial gera narração em pt-BR, `JSON validado`, provedor/modelo/latência | [x] | [x] |
+| 5 | A narração respeita a cena (Odila, taberna, sino) e não inventa cânone permanente | [x] | [x] |
+| 6 | `teste_proposto` aparece com perícia e dificuldade plausíveis e a nota de que a rolagem entra na Fase 1B | [x] | [x] |
+| 7 | 3 sugestões do Mestre aparecem e são clicáveis | [x] | [x] |
+| 8 | Ação livre longa (até 600 caracteres) e Enter/Shift+Enter funcionam | [x] | [x] |
+| 9 | Latência típica anotada (ms) | [x] | [x] |
 | 10 | Após quantas ações seguidas surge o 429? A mensagem é clara? | [ ] | [ ] |
 | 11 | “Tentar novamente” após 429/rede funciona | [ ] | [ ] |
-| 12 | “Lembrar neste dispositivo” mantém a chave ao reabrir; “Remover chave” apaga e volta ao cartão inicial | [ ] | [ ] |
-| 13 | Instalar como PWA funciona (ícone, janela standalone) e o app abre offline | [ ] | [ ] |
+| 12 | “Lembrar neste dispositivo” mantém a chave ao reabrir; “Remover chave” apaga e volta ao cartão inicial | [x] | [x] |
+| 13 | Instalar como PWA funciona (ícone, janela standalone) e o app abre offline | [x] | [x] |
 | 14 | Modelos com raciocínio (ex.: `openrouter/free`, Nemotron) devolvem texto no teste e em um turno; se o raciocínio estourar, a mensagem explica isso | — | [ ] |
-| 15 | Um 429 do OpenRouter mostra corretamente se o limite é do provedor do modelo ou da cota da plataforma, com dica útil | — | [ ] |
+| 15 | Um 429 do OpenRouter mostra corretamente se o limite é do provedor do modelo ou da cota da plataforma, com dica útil | — | [x] |
+
+_Relato de 2026-12-23:_ item 1 do Gemini validado via `gemini-3.5-flash-lite` (e conexão do `gemini-3.6-flash` confirmada depois, no mesmo dia); itens 3, 12 e 13 validados uma vez com a configuração ativa na sessão (o relato não especifica o provedor nesses itens); item 9 com latências em §4.1; item 15 pelo 429 upstream do Gemma. Itens 4–8 foram atestados pelo mantenedor para os turnos realizados nos dois provedores (sugestão inicial coerente com a cena, `teste_proposto` plausível, sugestões clicáveis, ação longa testada). Seguem pendentes os itens 10, 11 e 14 (ver “Ainda pendente” em §4.1).
 
 Se o OpenRouter recusar um modelo `:free` com erro de modelo inexistente, tente outro preset ou `openrouter/free`; modelos gratuitos são removidos/renomeados com frequência.
 
 ### 4.1 Resultados ao vivo registrados
 
-> **Evidência parcial — não aprova o Portão V.** Registro baseado no relato do mantenedor em 2026-12-22 (sessão real na mesa após a Fase 1A). Apenas data, provedor, modelo, resultado, latência e observações são registrados; nenhuma chave é reproduzida.
+> **Evidência parcial — não aprova o Portão V.** Registro baseado nos relatos do mantenedor em 2026-12-22 (sessão real na mesa após a Fase 1A) e 2026-12-23 (site publicado em `*.github.io`, com DevTools). Apenas data, provedor, modelo, resultado, latência e observações são registrados; nenhuma chave é reproduzida. Exportações HAR de rede **não** são utilizadas como evidência (contêm cabeçalhos de autorização) — valem os metadados exibidos, as mensagens e os códigos de status relatados.
 
 | Data | Provedor | Modelo | Verificação | Resultado | Latência | Observações |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-22 | OpenRouter | `nvidia/nemotron-3.5-super-vl:free` (fora do catálogo atual) | Abertura autoral “A Taberna do Corvo Torto” + turno 1 real | Narração em pt-BR, `JSON validado`, `Formato corrigido` (reparo automático) | 33,1 s | Primeiro turno da sessão; modelo aparece pelo campo “Outro modelo”, não como preset. |
 | 2026-12-22 | OpenRouter | `z-ai/glm-5.3:free` (preset padrão) | Turno 2 real (ação: oferecer duas moedas) | Narração em pt-BR, `JSON validado` sem reparo | 14,3 s | Comprovante de que o fluxo de turno v1 funciona ao vivo no OpenRouter em pelo menos 2 chamadas. |
+| 2026-12-23 | OpenRouter | `openrouter/free` → via `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | Turno real no site publicado | `JSON validado` | 31,3 s | Modelo de raciocínio sorteado pelo roteador devolveu texto (após a escada D-021); metadado “via …” exibido. Console registrou apenas o aviso informativo do `beforeinstallprompt` (banner do navegador suprimido por desenho; instalação feita pelo ícone). |
+| 2026-12-23 | OpenRouter | `nvidia/nemotron-3.5-lightning:free` (personalizado) | Turno real no site publicado | `JSON validado` | 19,0 s | Valida o campo “Outro modelo…”; modelo fora do catálogo. |
+| 2026-12-23 | OpenRouter | `z-ai/glm-5.3:free` (preset padrão) | “Testar conexão” no site publicado | **429** (`POST .../chat/completions 429` no console, duas ocorrências) | — | Mensagem/detalhe técnico do 429 não transcritos no relato → classificação plataforma × upstream pendente; retestar após a janela da cota. |
+| 2026-12-23 | OpenRouter | `google/gemma-4-31b-it:free` | Tentativa de uso no site publicado | `rate_limit` upstream: “O provedor do modelo (Google AI Studio) está temporariamente limitado.” + dica de aguardar/trocar | — | Classificação correta do 429 upstream (item 15 ✓); preset indisponível na data por limite do provedor — retestar em nova sessão. |
+| 2026-12-23 | Google Gemini | `gemini-3.8-flash` (preset padrão) | “Testar conexão” no site publicado | `provider_unavailable` (HTTP 503): “This model is currently experiencing high demand…” | — | Falha transitória de demanda do modelo, não de CORS/chave; retestar conexão + turno. |
+| 2026-12-23 | Google Gemini | `gemini-3.5-flash-lite` | “Testar conexão” + turno no site publicado | “Conexão validada” e `JSON validado` | 2,2 s (conexão) · 1,5 s (turno) | Único preset com conexão+turno validados na sessão. |
+| 2026-12-23 | Google Gemini | `gemini-3.6-flash` | Turno no site publicado | `JSON validado` | 41,9 s | Latência alta na amostra; “Testar conexão” deste preset não relatado. |
+| 2026-12-23 | Google Gemini | `gemini-3.8-flash` (preset padrão) | Uso no site publicado após o 503 transitório | **Bem-sucedido** (“consegui usar”; metadados/latência não transcritos) | — | Supera a indisponibilidade momentânea da sessão anterior; todos os presets do Gemini funcionais na origem publicada. |
+| 2026-12-23 | Google Gemini | `gemini-3.6-flash` | “Testar conexão” no site publicado | **Conexão validada** (“tudo ok”) | — | Complementa o turno de 41,9 s deste preset. |
+| 2026-12-23 | Google Gemini + OpenRouter | presets usados nos turnos | Observações dos turnos (atestado do mantenedor) | Sugestão inicial coerente com a cena; `teste_proposto` plausível; sugestões clicáveis; ação longa testada | — | Fecha os itens 4–8 do checklist para os turnos realizados (relato sem separação por provedor). |
+| 2026-12-23 | OpenRouter | — (chave inválida fictícia) | “Testar conexão” | `invalid_key` — “Missing Authentication header” (HTTP 401) | — | Mensagem/dica em pt-BR corretas; chave não exibida. |
+| 2026-12-23 | OpenRouter | `modelo-que-nao-existe-123` (personalizado) | “Testar conexão” com chave válida | `model_not_found` — “…is not a valid model ID” (HTTP 400) | — | Classificação correta. |
+| 2026-12-23 | Google Gemini | — (chave inválida fictícia) | “Testar conexão” | `invalid_key` — “API key not valid…” (HTTP 400) | — | Mapeamento do 400 do Gemini correto. |
+| 2026-12-23 | Navegador (provedor não especificado no relato) | — | Janela anônima/privada | 1 turno real concluído | — | Item 3 ✓ (uma vez). |
+| 2026-12-23 | Navegador (provedor não especificado no relato) | — | “Lembrar neste dispositivo” + “Remover chave”; instalar PWA | Chave permaneceu ao reabrir e foi removida com retorno ao cartão inicial; PWA instalado pelo ícone, abre em standalone e offline | — | Itens 12–13 ✓ (uma vez). |
 
-**Correção implementada em 2026-12-22 (simulada, aguarda reteste ao vivo):** após o relato de exaustão no roteador (`liquid/lfm-3-1.7b:free`, 4096/4096 tokens em raciocínio), o adaptador passou a usar a escada D-021 (orçamento ampliado até 8192, `effort minimal/low/none`, teto de 6 HTTP). Coberta por testes unitários/E2E simulados — **não** conta como evidência ao vivo: no reteste, rode várias chamadas com `openrouter/free` (o roteador sorteia modelos diferentes) e registre o “via {modelo roteado}” exibido, inclusive eventuais exaustões após a escada.
+**Correção implementada em 2026-12-22 e reteste parcial ao vivo em 2026-12-23:** após o relato de exaustão no roteador (`liquid/lfm-3-1.7b:free`, 4096/4096 tokens em raciocínio), o adaptador passou a usar a escada D-021 (orçamento ampliado até 8192, `effort minimal/low/none`, teto de 6 HTTP). No site publicado, um turno do roteador sorteou um modelo de raciocínio (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`) e **devolveu texto validado em 31,3 s** — evidência de que a escada não impediu esse caso; amostras adicionais e o “Testar conexão” do roteador seguem pendentes (o roteador sorteia modelos diferentes a cada chamada).
 
 **Ainda pendente para fechar o Portão V:**
 
-- Google Gemini: “Testar conexão” e turno real; todos os presets (`gemini-3.8-flash`, `gemini-3.5-flash-lite`, `gemini-3.6-flash`).
-- OpenRouter: “Testar conexão”; demais presets (`openrouter/free` — reteste após a escada D-021, com várias amostras —, `google/gemma-4-31b-it:free`); validar se `nvidia/nemotron-3.5-super-vl:free` deve entrar no catálogo.
-- Origem https publicada (GitHub Pages ou preview) e CORS real; janela anônima; rede móvel/4G.
-- Cota e 429 reais de ambos os provedores (incluindo a distinção plataforma × upstream do OpenRouter), chave inválida real e modelo inexistente real.
-- “Lembrar neste dispositivo”/“Remover chave” e instalação/offline como PWA em navegador/dispositivo real (o E2E cobre com rede interceptada).
-- Teste de conexão com chave válida e inválida ao vivo (o E2E só simula).
+- **OpenRouter:** um “Testar conexão” com sucesso (roteador, GLM após a janela do 429 ou Gemma após o limite upstream); retestar `z-ai/glm-5.3:free` (429 na sessão, sem detalhe transcrito — confirmar a mensagem/classificação e concluir um turno na origem publicada) e `google/gemma-4-31b-it:free` (indisponível na data por limite upstream); mais 1–2 amostras do roteador registrando “via …”; decidir se modelos personalizados validados (`nvidia/nemotron-3.5-super-vl:free`, `nvidia/nemotron-3.5-lightning:free`) entram no catálogo.
+- **Google Gemini:** presets funcionais na origem publicada (3.8 com uso bem-sucedido após o 503 transitório; 3.6 com turno + conexão; 3.5-lite com conexão + turno). Resta apenas, se desejado, anotar latência/metadados do uso do 3.8 em nova sessão.
+- **Observações dos turnos:** itens 4–8 atestados pelo mantenedor em 2026-12-23. Para o item 10, ainda falta quantas ações precederam o 429 do GLM (e a mensagem/detalhe dele).
+- **Itens 11 e 14:** um “Tentar novamente” bem-sucedido após um 429 real (com a rolagem/turno preservados quando aplicável) e “Testar conexão” de um modelo com raciocínio devolvendo texto.
+- **Opcional:** turno em rede móvel/4G; repetir janela anônima/PWA identificando o provedor, se desejado para fechar os itens 3/12/13 por provedor.
 
 ## 5. Problemas comuns
 

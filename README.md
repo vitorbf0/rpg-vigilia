@@ -38,7 +38,7 @@ Dark fantasy inspirado em mecânicas de d20, com a sua própria chave gratuita d
 | Saves, autosave, exportar/importar JSON, retomada de campanha | Contrato `campaignSaveSchema` definido; **gravação entra na Fase 1C**. Recarregar a página volta à criação de personagem |
 | Histórico do Mestre e ficha | Só na memória da aba; persistência na Fase 1C |
 | Combate, progressão, missões com efeitos | Planejados para as Fases 2–3; os contratos e o Ruleset já existem em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) |
-| Validação ao vivo dos provedores | **Parcial** — 2 turnos reais no OpenRouter registrados em 2026-12-22; Gemini, CORS/origem publicada, cota/429 e demais presets seguem pendentes (Portão V; veja abaixo e [`docs/PROVEDORES.md`](docs/PROVEDORES.md) §4.1) |
+| Validação ao vivo dos provedores | **Parcial** — em 2026-12-23, na origem publicada: turnos validados no OpenRouter (roteador via modelo de raciocínio, 31,3 s; personalizado, 19,0 s) e no Gemini (`gemini-3.5-flash-lite` conexão+turno; `gemini-3.6-flash` turno), erros reais de chave/modelo, 429 upstream do Gemma classificado e PWA; retestes (GLM/Gemma/Gemini 3.8/conexões) e confirmações de observações seguem pendentes (Portão V; veja abaixo e [`docs/PROVEDORES.md`](docs/PROVEDORES.md) §4.1) |
 
 ---
 
@@ -119,17 +119,17 @@ A chave **nunca** é incluída em exports de partida (contrato das próximas fas
 
 ### Verificação ao vivo — o que os testes automáticos não cobrem
 
-Os testes automatizados usam rede interceptada. Em 2026-12-22, o mantenedor registrou **evidência parcial** no OpenRouter: abertura autoral + 2 turnos reais validados (`nvidia/nemotron-3.5-super-vl:free` com `Formato corrigido` em 33,1 s; `z-ai/glm-5.3:free` sem reparo em 14,3 s). **O Portão V continua pendente**: faltam Google Gemini, “Testar conexão”, origem publicada/CORS, cota/429 real, chave inválida real e os demais presets. Antes de divulgar o link publicamente, faça a verificação completa com as suas chaves e, se possível, de uma rede diferente (Wi-Fi e 4G):
+Os testes automatizados usam rede interceptada. Evidência ao vivo **parcial** do mantenedor: em 2026-12-22, 2 turnos validados no OpenRouter (33,1 s com `Formato corrigido`; 14,3 s sem reparo); em **2026-12-23, na origem publicada**, turnos validados nos dois provedores (roteador OpenRouter via modelo de raciocínio sorteado, 31,3 s; personalizado, 19,0 s; Gemini `gemini-3.5-flash-lite` conexão+turno e `gemini-3.6-flash` turno), erros reais de chave/modelo e 429 upstream do Gemma classificado corretamente. **O Portão V continua pendente**: faltam retestes pontuais (GLM tomou 429 na conexão, Gemma estava limitado pelo provedor, Gemini 3.8 teve 503 transitório) e confirmações de observações dos turnos. Antes de divulgar o link publicamente, faça a verificação completa com as suas chaves e, se possível, de uma rede diferente (Wi-Fi e 4G). Detalhe datado em [`docs/PROVEDORES.md`](docs/PROVEDORES.md) §4.1:
 
 | Verificação | Gemini | OpenRouter |
 | --- | --- | --- |
-| “Testar conexão” retorna sucesso | [ ] | [ ] |
-| CORS funciona no domínio publicado (ex.: `https://usuario.github.io/rpg-ia/`) | [ ] | [ ] |
-| Turno real retorna JSON validado, narração em pt-BR e coerência com a cena | [ ] | [ ] |
-| Latência aceitável em modelo gratuito (anote o valor do metadado) | [ ] ms | [ ] ms |
+| “Testar conexão” retorna sucesso | [x] | [ ] |
+| CORS funciona no domínio publicado (ex.: `https://usuario.github.io/rpg-ia/`) | [x] | [x] |
+| Turno real retorna JSON validado, narração em pt-BR e coerência com a cena | [x] | [x] |
+| Latência aceitável em modelo gratuito (anote o valor do metadado) | [x] | [x] |
 | Cota gratuita: quantas requisições antes do 429? A mensagem de erro ficou clara? | [ ] | [ ] |
-| “Lembrar neste dispositivo” e “Remover chave” funcionam no navegador real | [ ] | [ ] |
-| Instalação como PWA funciona no seu navegador/dispositivo | [ ] | [ ] |
+| “Lembrar neste dispositivo” e “Remover chave” funcionam no navegador real | [x] | [x] |
+| Instalação como PWA funciona no seu navegador/dispositivo | [x] | [x] |
 
 Checklist detalhado, resultados datados, solução de problemas e como atualizar presets: [`docs/PROVEDORES.md`](docs/PROVEDORES.md).
 
