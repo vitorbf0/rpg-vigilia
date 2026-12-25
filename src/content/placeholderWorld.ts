@@ -8,7 +8,7 @@ export const placeholderWorldBundle = {
   mundo: {
     manifesto: {
       id: 'vale-da-cinza',
-      versao: '0.2.1',
+      versao: '0.2.2',
       titulo: 'Vale da Cinza',
       subtitulo: 'O inverno acabou. A cinza ficou.',
       idioma: 'pt-BR',
@@ -44,6 +44,7 @@ export const placeholderWorldBundle = {
         descricao:
           'Madeira escura, fogo baixo e cheiro de cerveja azeda. É o único lugar do vale onde ricos e mineiros ainda dividem o mesmo ar.',
         conexoes: ['caminho-da-cinza'],
+        npcsPresentes: ['odila-varga'],
       },
       {
         id: 'caminho-da-cinza',
@@ -51,6 +52,7 @@ export const placeholderWorldBundle = {
         descricao:
           'A estrada de terra cinzenta que sobe do porto até a boca da mina. À noite, os lampiões de óleo somem antes da metade do caminho.',
         conexoes: ['taberna-corvo-torto', 'mina-selada'],
+        npcsPresentes: [],
       },
       {
         id: 'mina-selada',
@@ -58,6 +60,7 @@ export const placeholderWorldBundle = {
         descricao:
           'Uma boca de escavação escorada com vigas tortas. Sobre a entrada, um sino de bronze range pendurado num arco de ferro, embora ninguém admita tê-lo instalado.',
         conexoes: ['caminho-da-cinza'],
+        npcsPresentes: [],
       },
     ],
     npcs: [

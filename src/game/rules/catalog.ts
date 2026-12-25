@@ -1,11 +1,49 @@
-import type {
-  AttributeDef,
-  AttributeId,
-  DifficultyDef,
-  DifficultyId,
-  SkillDef,
-  SkillId,
-} from './types';
+import { DIFICULDADE_IDS, PERICIA_IDS, type AttributeDef, type AttributeId, type DifficultyDef, type DifficultyId, type SkillDef, type SkillId } from './types';
+
+/** Normaliza texto para comparação: sem acento, minúsculo, espaços colapsados. */
+export function normalizarChaveTexto(valor: string): string {
+  return valor
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+/** Aceita ID canônico ou rótulo pt-BR (com ou sem acento) e devolve o ID canônico. */
+export function normalizarPericiaId(valor: string): SkillId | null {
+  const alvo = normalizarChaveTexto(valor);
+  if (!alvo) {
+    return null;
+  }
+  for (const pericia of PERICIAS) {
+    if (normalizarChaveTexto(pericia.id) === alvo || normalizarChaveTexto(pericia.label) === alvo) {
+      return pericia.id;
+    }
+  }
+  return null;
+}
+
+/** Aceita ID canônico ou rótulo pt-BR (com ou sem acento) e devolve o ID canônico. */
+export function normalizarDificuldadeId(valor: string): DifficultyId | null {
+  const alvo = normalizarChaveTexto(valor).replace(/[\s-]+/g, '_');
+  if (!alvo) {
+    return null;
+  }
+  for (const id of DIFICULDADE_IDS) {
+    if (id === alvo) {
+      return id;
+    }
+  }
+  for (const dificuldade of DIFICULDADES) {
+    if (normalizarChaveTexto(dificuldade.label).replace(/[\s-]+/g, '_') === alvo) {
+      return dificuldade.id;
+    }
+  }
+  return null;
+}
+
+export const PERICIA_IDS_PERMITIDOS: readonly SkillId[] = PERICIA_IDS;
 
 /** Catálogo canônico d20 médio v0.1.0. Único lugar para atributos, perícias e CDs. */
 export const ATRIBUTOS: readonly AttributeDef[] = [

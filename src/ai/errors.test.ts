@@ -75,6 +75,8 @@ describe('aiErrorFromHttp', () => {
     expect(upstream.hint).toMatch(/30 s/);
     expect(upstream.detail).toContain('temporarily rate-limited upstream');
     expect(upstream.detail).toContain('Google AI Studio');
+    expect(upstream.hint).toContain('2 requisições');
+    expect(upstream.hint).toContain('modo econômico');
   });
 
   it('dá mensagem clara para 429 upstream mesmo sem nome do provedor', () => {
@@ -95,5 +97,7 @@ describe('aiErrorFromHttp', () => {
     expect(limited.userMessage).toBe('O limite gratuito do OpenRouter foi atingido.');
     expect(limited.hint).toMatch(/45 s/);
     expect(limited.hint).toMatch(/troque de provedor ou modelo/);
+    expect(limited.hint).toContain('2 requisições');
+    expect(limited.hint).toContain('modo econômico');
   });
 });

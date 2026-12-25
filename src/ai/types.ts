@@ -1,5 +1,8 @@
 import { z } from 'zod';
+import type { ResolucaoTeste } from '../game/adjudicacao';
+import type { ContextoSelecionado } from '../game/contexto';
 import { AI_PROVIDER_IDS, type AIProviderId } from './providers/catalog';
+import type { DmDecision } from './schema';
 
 export const aiConfigSchema = z.object({
   provider: z.enum(AI_PROVIDER_IDS),
@@ -10,14 +13,16 @@ export const aiConfigSchema = z.object({
 export type AIConfig = z.infer<typeof aiConfigSchema>;
 export type { AIProviderId };
 
-export interface HistoryTurn {
-  autor: 'jogador' | 'mestre';
-  texto: string;
+export interface DmDecisionInput {
+  contexto: ContextoSelecionado;
+  action: string;
 }
 
-export interface DmTurnInput {
+export interface DmOutcomeInput {
+  contexto: ContextoSelecionado;
   action: string;
-  history?: HistoryTurn[];
+  leitura: Pick<DmDecision, 'narracao'>;
+  resolucao: ResolucaoTeste;
 }
 
 export interface JsonGenerationRequest {

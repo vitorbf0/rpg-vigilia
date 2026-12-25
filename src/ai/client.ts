@@ -1,16 +1,29 @@
 import type { z } from 'zod';
 import { AIRequestError, isAIRequestError } from './errors';
 import { formatSchemaIssues, parseJsonObject } from './json';
-import { buildConnectionPrompt, buildDmTurnPrompt, buildRepairPrompt } from './prompt';
+import {
+  buildConnectionPrompt,
+  buildDecisionRepairPrompt,
+  buildDmDecisionPrompt,
+  buildDmOutcomePrompt,
+  buildOutcomeRepairPrompt,
+} from './prompt';
 import { getProviderAdapter } from './providers';
 import { getProviderInfo } from './providers/catalog';
 import {
   connectionTestSchema,
-  dmResponseSchema,
+  dmDecisionSchema,
+  dmOutcomeSchema,
   type ConnectionTestResult,
-  type DmResponse,
+  type DmDecision,
+  type DmOutcome,
 } from './schema';
-import { aiConfigSchema, type AIConfig, type DmTurnInput } from './types';
+import {
+  aiConfigSchema,
+  type AIConfig,
+  type DmDecisionInput,
+  type DmOutcomeInput,
+} from './types';
 
 // Modelos com raciocínio descontam os tokens "pensados" do limite de saída.
 // Um teto amplo evita que o texto final fique sem orçamento.
@@ -27,10 +40,17 @@ export interface AIResultMeta {
   routedModel?: string;
   latencyMs: number;
   repaired: boolean;
+  /** Chamadas lógicas desta etapa: 1 normal, 2 com reparo de formato. */
+  logicalCalls: number;
 }
 
-export interface DmTurnResult {
-  data: DmResponse;
+export interface DmDecisionResult {
+  data: DmDecision;
+  meta: AIResultMeta;
+}
+
+export interface DmOutcomeResult {
+  data: DmOutcome;
   meta: AIResultMeta;
 }
 
@@ -42,6 +62,12 @@ export interface ConnectionTestOutcome {
 type StructuredAttempt<T> =
   | { ok: true; value: T; raw: string; routedModel?: string }
   | { ok: false; issues: string; raw: string; routedModel?: string };
+
+type RepairPromptBuilder = (
+  originalUser: string,
+  previousRawOutput: string,
+  validationIssues: string,
+) => { system: string; user: string };
 
 function assertConfig(config: AIConfig): AIConfig {
   const parsed = aiConfigSchema.safeParse(config);
@@ -109,32 +135,28 @@ function metaFor(
     ...(routed && routed !== config.model ? { routedModel: routed } : {}),
     latencyMs: Math.max(0, Math.round(latencyMs)),
     repaired,
+    logicalCalls: repaired ? 2 : 1,
   };
 }
 
 /**
- * Executa um turno da Mesa de prova. Em caso de JSON/schema inválido, tenta
- * exatamente uma correção antes de desistir. Erros de rede ou cota não são
- * mascarados como erro de formato.
+ * Executa uma etapa lógica (leitura ou desfecho). Em caso de JSON/schema
+ * inválido, tenta exatamente uma correção de formato antes de desistir. Erros
+ * de rede ou cota não são mascarados como erro de formato.
  */
-export async function requestDmTurn(configInput: AIConfig, input: DmTurnInput): Promise<DmTurnResult> {
-  const config = assertConfig(configInput);
-  const action = input.action.trim();
-
-  if (action.length < 2) {
-    throw new AIRequestError('bad_request', 'Escreva uma ação antes de enviar.', {
-      hint: 'Uma frase curta já basta para o Mestre responder.',
-    });
-  }
-
+async function runStage<T>(
+  config: AIConfig,
+  prompt: { system: string; user: string },
+  schema: z.ZodType<T>,
+  buildRepair: RepairPromptBuilder,
+): Promise<{ data: T; meta: AIResultMeta }> {
   const startedAt = performance.now();
-  const prompt = buildDmTurnPrompt({ action, history: input.history });
 
-  let attempt = await attemptStructured<DmResponse>(
+  let attempt = await attemptStructured<T>(
     config,
     prompt.system,
     prompt.user,
-    dmResponseSchema,
+    schema,
     DM_MAX_OUTPUT_TOKENS,
     DM_TIMEOUT_MS,
   );
@@ -142,12 +164,12 @@ export async function requestDmTurn(configInput: AIConfig, input: DmTurnInput): 
 
   if (!attempt.ok) {
     repaired = true;
-    const repairPrompt = buildRepairPrompt(prompt.user, attempt.raw, attempt.issues);
-    attempt = await attemptStructured<DmResponse>(
+    const repairPrompt = buildRepair(prompt.user, attempt.raw, attempt.issues);
+    attempt = await attemptStructured<T>(
       config,
       repairPrompt.system,
       repairPrompt.user,
-      dmResponseSchema,
+      schema,
       DM_MAX_OUTPUT_TOKENS,
       DM_TIMEOUT_MS,
     );
@@ -161,6 +183,47 @@ export async function requestDmTurn(configInput: AIConfig, input: DmTurnInput): 
     data: attempt.value,
     meta: metaFor(config, performance.now() - startedAt, repaired, attempt.routedModel),
   };
+}
+
+/** Etapa 1 — leitura: narração, teste proposto (ou nulo) e sugestões. */
+export async function requestDmDecision(
+  configInput: AIConfig,
+  input: DmDecisionInput,
+): Promise<DmDecisionResult> {
+  const config = assertConfig(configInput);
+  const action = input.action.trim();
+
+  if (action.length < 2) {
+    throw new AIRequestError('bad_request', 'Escreva uma ação antes de enviar.', {
+      hint: 'Uma frase curta já basta para o Mestre responder.',
+    });
+  }
+
+  const prompt = buildDmDecisionPrompt({ contexto: input.contexto, action });
+  return runStage(config, prompt, dmDecisionSchema, buildDecisionRepairPrompt);
+}
+
+/** Etapa 2 — desfecho: continuação narrativa após o resultado mecânico do Ruleset. */
+export async function requestDmOutcome(
+  configInput: AIConfig,
+  input: DmOutcomeInput,
+): Promise<DmOutcomeResult> {
+  const config = assertConfig(configInput);
+  const action = input.action.trim();
+
+  if (action.length < 2) {
+    throw new AIRequestError('bad_request', 'Escreva uma ação antes de enviar.', {
+      hint: 'Uma frase curta já basta para o Mestre responder.',
+    });
+  }
+
+  const prompt = buildDmOutcomePrompt({
+    contexto: input.contexto,
+    action,
+    leitura: input.leitura,
+    resolucao: input.resolucao,
+  });
+  return runStage(config, prompt, dmOutcomeSchema, buildOutcomeRepairPrompt);
 }
 
 /**

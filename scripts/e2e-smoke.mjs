@@ -5,11 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 /**
- * Teste de fumaça da Fase 1A com o app de produção (vite preview) e um Gemini
- * simulado via interceptação de rede do Playwright. Cobre criação de personagem
- * (manual e atalho Viajante), abertura, ficha viva e relações em desktop e
- * mobile. Não usa chave real nem valida CORS/cota do provedor de verdade — isso
- * é feito manualmente com uma chave legítima pelo botão "Testar conexão".
+ * Teste de fumaça das Fases 1A/1B com o app de produção (vite preview) e um
+ * Gemini simulado via interceptação de rede do Playwright. Cobre criação de
+ * personagem (manual e atalho Viajante), abertura, ficha viva, relações e o
+ * turno completo (leitura → Ruleset → desfecho): turno sem teste, teste
+ * resolvido com dados determinísticos, reparo de formato por etapa, 429 no
+ * desfecho com retry sem rolar de novo e modo econômico persistido. Não usa
+ * chave real nem valida CORS/cota do provedor de verdade — isso é feito
+ * manualmente com uma chave legítima pelo botão "Testar conexão".
  */
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -94,7 +97,7 @@ function geminiResponse(payload) {
   };
 }
 
-const FIRST_SCENE = {
+const FIRST_DECISION = {
   narracao:
     'Odila limpa o balcão com um pano que já foi branco e observa você se aproximar. A luz das velas treme quando a porta range atrás de si.\n\nEla inclina a cabeça na direção da sala dos fundos, onde uma lamparina acesa vaza pela fresta.\n\n“Se veio pelo sino, chegou tarde”, diz, sem parar de limpar o mesmo ponto do balcão.',
   teste_proposto: { pericia: 'Percepção', dificuldade: 'media' },
@@ -105,29 +108,132 @@ const FIRST_SCENE = {
   ],
 };
 
-const FOLLOW_UP = {
+const FIRST_OUTCOME = {
   narracao:
-    'Odila encosta o pano no ombro e apoia as duas mãos no balcão. Pela primeira vez, olha direto nos seus olhos.\n\n“O dízimo deste mês veio errado. Faltou um nome na lista, e não fui eu que escrevi.”',
-  teste_proposto: null,
+    'Você acompanha o gesto de Odila e percebe que a fresta da sala dos fundos está entreaberta. Um fio de fumaça escapa por ela, embora não haja lareira lá dentro.\n\n“Não olhe tanto para a porta”, ela murmura, sem levantar a voz.',
   sugestoes: [
-    { rotulo: 'Investigação', acao: 'Peço para ver a lista do dízimo.' },
-    { rotulo: 'Intimidação', acao: 'Digo que ela terá que explicar isso ao conselho.' },
-    { rotulo: 'Sem teste', acao: 'Pergunto quem costumava recolher as listas.' },
+    { rotulo: 'Investigação', acao: 'Pergunto a Odila o que há na sala dos fundos.' },
+    { rotulo: 'Sem teste', acao: 'Desvio o olhar e volto a falar do sino.' },
+    { rotulo: 'Persuasão', acao: 'Digo que posso ajudar se ela contar o que sabe.' },
   ],
 };
 
-const REPAIRED_SCENE = {
+const CORVO_DECISION = {
   narracao:
     'Ao ouvir o nome do corvo, Odila para de limpar o balcão. O silêncio na taverna fica espesso como fumaça.\n\nEla guarda o pano devagar, como quem esconde uma faca.',
   teste_proposto: { pericia: 'Intimidação', dificuldade: 'dificil' },
   sugestoes: [
     { rotulo: 'Persuasão', acao: 'Falo que não vim acusá-la de nada.' },
     { rotulo: 'Investigação', acao: 'Reparo se ela olha para a porta dos fundos.' },
+    { rotulo: 'Sem teste', acao: 'Recuo um passo e espero ela se acalmar.' },
+  ],
+};
+
+const CORVO_OUTCOME = {
+  narracao:
+    'Odila sustenta o seu olhar sem recuar, mas as mãos dela tremem sobre o balcão. Quando fala, a voz sai mais baixa do que antes.\n\n“O corvo não é meu. Só pousa aqui quando o sino toca.”',
+  sugestoes: [
+    { rotulo: 'Percepção', acao: 'Observo para onde o corvo voa quando sai.' },
+    { rotulo: 'Investigação', acao: 'Pergunto desde quando o corvo aparece antes do sino.' },
+    { rotulo: 'Sem teste', acao: 'Deixo o assunto de lado por enquanto.' },
+  ],
+};
+
+const LISTA_DECISION = {
+  narracao:
+    'Odila passa o pano no balcão mais uma vez antes de responder. O movimento é lento, como se cada volta comprasse tempo.\n\n“Lista de nomes?”, ela repete, e o canto da boca dela se retrai.',
+  teste_proposto: { pericia: 'Persuasão', dificuldade: 'media' },
+  sugestoes: [
+    { rotulo: 'Percepção', acao: 'Observo para onde ela esconde as mãos.' },
+    { rotulo: 'Sem teste', acao: 'Digo que só quero entender o dízimo.' },
+    { rotulo: 'Intimidação', acao: 'Bato a mão no balcão e exijo a lista.' },
+  ],
+};
+
+const LISTA_OUTCOME = {
+  narracao:
+    'Odila solta o pano sobre o balcão e não responde. Os olhos dela vão até a porta dos fundos e voltam, rápidos, como se a resposta estivesse trancada lá.\n\n“Tem coisas que eu não posso dizer”, ela fala por fim.',
+  sugestoes: [
+    { rotulo: 'Investigação', acao: 'Pergunto quem costumava recolher as listas.' },
+    { rotulo: 'Sem teste', acao: 'Digo que entendo o silêncio dela.' },
+    { rotulo: 'Persuasão', acao: 'Ofereço ajuda em troca do nome.' },
+  ],
+};
+
+const DIALOGO_DECISION = {
+  narracao:
+    'A pergunta fica no ar entre vocês. Odila move os lábios como se fosse responder, mas se contém.\n\nAtrás dela, a porta dos fundos range de leve, como se alguém tivesse encostado nela.',
+  teste_proposto: { pericia: 'Investigação', dificuldade: 'media' },
+  sugestoes: [
+    { rotulo: 'Percepção', acao: 'Observo se a porta dos fundos se mexe de novo.' },
+    { rotulo: 'Sem teste', acao: 'Espero em silêncio pela resposta dela.' },
+    { rotulo: 'Persuasão', acao: 'Digo que não estou aqui para julgar ninguém.' },
+  ],
+};
+
+const DIALOGO_OUTCOME = {
+  narracao:
+    'Você repara que a porta dos fundos foi entreaberta de dentro para fora, e não o contrário. Odila percebe que você viu.\n\n“Não fui eu que escrevi a última lista”, ela admite, quase inaudível.',
+  sugestoes: [
+    { rotulo: 'Sem teste', acao: 'Pergunto quem escreveu a lista no lugar dela.' },
+    { rotulo: 'Percepção', acao: 'Observo o corredor atrás da porta dos fundos.' },
+    { rotulo: 'Persuasão', acao: 'Prometo que o nome dela não vai aparecer.' },
+  ],
+};
+
+const NO_TEST_DECISION = {
+  narracao:
+    'Você senta no banco mais próximo. Odila continua limpando o mesmo ponto do balcão, e o silêncio entre vocês deixa de ser hostil.\n\nDepois de um tempo, ela empurra um copo pela madeira na sua direção.',
+  teste_proposto: null,
+  sugestoes: [
+    { rotulo: 'Percepção', acao: 'Observo o salão e procuro quem esteja prestando atenção em mim.' },
+    { rotulo: 'Persuasão', acao: 'Agradeço o copo e pergunto quem paga o dízimo.' },
+    { rotulo: 'Sem teste', acao: 'Bebo em silêncio e escuto a taverna.' },
+  ],
+};
+
+const ECONOMIA_DECISION = {
+  narracao:
+    'Você corre os olhos pelo salão. Um homem de casaco cinza olha para você por cima do ombro e desvia rápido demais.\n\nOdila finge não ter notado, mas os dedos dela apertam o pano.',
+  teste_proposto: { pericia: 'Percepção', dificuldade: 'media' },
+  sugestoes: [
+    { rotulo: 'Sem teste', acao: 'Anoto mentalmente o rosto do homem de casaco cinza.' },
+    { rotulo: 'Furtividade', acao: 'Sigo o homem até a saída sem ser visto.' },
+    { rotulo: 'Persuasão', acao: 'Pergunto a Odila quem é o homem de casaco cinza.' },
+  ],
+};
+
+const OPENROUTER_DECISION = {
+  narracao:
+    'O corvo inclina a cabeça para o lado, como se pesasse a pergunta. Depois pula do parapeito e pousa no chão, perto da porta.\n\nEle não fala. Segue alguns passos em direção à rua e para, esperando.',
+  teste_proposto: null,
+  sugestoes: [
+    { rotulo: 'Sem teste', acao: 'Sigo o corvo até a porta.' },
+    { rotulo: 'Percepção', acao: 'Observo para onde o corvo aponta o bico.' },
+    { rotulo: 'Investigação', acao: 'Pergunto a Odila se o corvo sempre faz isso.' },
   ],
 };
 
 function createGeminiMock() {
-  const calls = { total: 0, connection: 0, turns: 0, repairs: 0, errors429: 0 };
+  const calls = {
+    total: 0,
+    connection: 0,
+    decisions: 0,
+    outcomes: 0,
+    repairs: 0,
+    decisionRepairs: 0,
+    outcomeRepairs: 0,
+    errors429: 0,
+    lastDecisionRepairPrompt: '',
+    lastOutcomeRepairPrompt: '',
+  };
+  const scenario = new Map();
+  const stateFor = (key) => {
+    if (!scenario.has(key)) {
+      scenario.set(key, { invalidDecisions: 0, invalidOutcomes: 0, errors429: 0 });
+    }
+    return scenario.get(key);
+  };
   const cors = (request) => ({
     'access-control-allow-origin': '*',
     'access-control-allow-methods': 'POST, OPTIONS',
@@ -154,6 +260,8 @@ function createGeminiMock() {
 
     const systemText = body?.systemInstruction?.parts?.[0]?.text ?? '';
     const userText = body?.contents?.[0]?.parts?.[0]?.text ?? '';
+    const fulfill = (payload) =>
+      route.fulfill({ status: 200, headers, body: JSON.stringify(geminiResponse(payload)) });
 
     if (systemText.includes('verificador de conexão')) {
       calls.connection += 1;
@@ -167,51 +275,103 @@ function createGeminiMock() {
         return;
       }
       await sleep(280);
-      await route.fulfill({
-        status: 200,
-        headers,
-        body: JSON.stringify(geminiResponse({ ok: true, mensagem: 'O Mestre está pronto para narrar.' })),
-      });
+      await fulfill({ ok: true, mensagem: 'O Mestre está pronto para narrar.' });
       return;
     }
 
+    const isOutcome = systemText.includes('segunda etapa (desfecho)');
     const isRepair = userText.includes('# Correção obrigatória de formato');
     const actionMatch = userText.match(/# Ação do jogador\s*"""\s*([\s\S]*?)\s*"""/);
     const action = (actionMatch?.[1] ?? '').trim();
+    const key = action.toLowerCase();
+    const state = stateFor(key);
 
     if (isRepair) {
       calls.repairs += 1;
+      if (isOutcome) {
+        calls.outcomeRepairs += 1;
+        calls.lastOutcomeRepairPrompt = userText;
+        await sleep(350);
+        // O único desfecho fora do contrato é o do diálogo; o reparo devolve o desfecho válido.
+        await fulfill(DIALOGO_OUTCOME);
+        return;
+      }
+      calls.decisionRepairs += 1;
+      calls.lastDecisionRepairPrompt = userText;
       await sleep(450);
-      await route.fulfill({ status: 200, headers, body: JSON.stringify(geminiResponse(REPAIRED_SCENE)) });
+      // A única leitura fora do contrato é a do corvo; o reparo devolve a leitura válida.
+      await fulfill(CORVO_DECISION);
       return;
     }
 
-    if (action.toLowerCase().includes('cota') && calls.errors429 === 0) {
-      calls.errors429 += 1;
-      await sleep(300);
-      await route.fulfill({
-        status: 429,
-        headers,
-        body: JSON.stringify({ error: { message: 'Quota exceeded for quota metric. Please retry later.' } }),
-      });
+    if (isOutcome) {
+      calls.outcomes += 1;
+
+      if (key.includes('cota') && state.errors429 === 0) {
+        state.errors429 += 1;
+        calls.errors429 += 1;
+        await sleep(300);
+        await route.fulfill({
+          status: 429,
+          headers,
+          body: JSON.stringify({ error: { message: 'Quota exceeded for quota metric. Please retry later.' } }),
+        });
+        return;
+      }
+
+      if (key.includes('quem costumava') && state.invalidOutcomes === 0) {
+        state.invalidOutcomes += 1;
+        await sleep(250);
+        // Desfecho fora do contrato: falta narração longa e sugestões. Deve disparar reparo da etapa.
+        await fulfill({ narracao: 'Curto demais.' });
+        return;
+      }
+
+      let payload = LISTA_OUTCOME;
+      let delay = 450;
+      if (key.includes('quem está pagando')) {
+        payload = FIRST_OUTCOME;
+        delay = 1400;
+      } else if (key.includes('corvo')) {
+        payload = CORVO_OUTCOME;
+      } else if (key.includes('quem costumava')) {
+        payload = DIALOGO_OUTCOME;
+      }
+      await sleep(delay);
+      await fulfill(payload);
       return;
     }
 
-    calls.turns += 1;
-    if (action.toLowerCase().includes('corvo')) {
+    calls.decisions += 1;
+
+    if (key.includes('corvo') && state.invalidDecisions === 0) {
+      state.invalidDecisions += 1;
       await sleep(350);
-      // JSON fora do contrato: faltam narração longa e sugestões. Deve disparar reparo.
-      await route.fulfill({
-        status: 200,
-        headers,
-        body: JSON.stringify(geminiResponse({ narracao: 'O corvo observa.' })),
-      });
+      // Leitura fora do contrato: faltam narração longa e sugestões. Deve disparar reparo.
+      await fulfill({ narracao: 'O corvo observa.' });
       return;
     }
 
-    await sleep(calls.turns === 1 ? 1200 : 500);
-    const payload = action.length > 0 && calls.turns === 1 ? FIRST_SCENE : FOLLOW_UP;
-    await route.fulfill({ status: 200, headers, body: JSON.stringify(geminiResponse(payload)) });
+    let payload = FIRST_DECISION;
+    let delay = 1500;
+    if (key.includes('corvo')) {
+      payload = CORVO_DECISION;
+      delay = 400;
+    } else if (key.includes('cota')) {
+      payload = LISTA_DECISION;
+      delay = 300;
+    } else if (key.includes('quem costumava')) {
+      payload = DIALOGO_DECISION;
+      delay = 300;
+    } else if (key.includes('sento no banco')) {
+      payload = NO_TEST_DECISION;
+      delay = 300;
+    } else if (key.includes('observo o salão')) {
+      payload = ECONOMIA_DECISION;
+      delay = 300;
+    }
+    await sleep(delay);
+    await fulfill(payload);
   };
 
   return { handler, calls };
@@ -266,7 +426,7 @@ function createOpenRouterMock() {
       body: JSON.stringify({
         model: 'liquid/lfm-3-1.7b:free',
         choices: [
-          { finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(FOLLOW_UP) } },
+          { finish_reason: 'stop', message: { role: 'assistant', content: JSON.stringify(OPENROUTER_DECISION) } },
         ],
         usage: { completion_tokens: 600, completion_tokens_details: { reasoning_tokens: 80 } },
       }),
@@ -342,6 +502,23 @@ async function run() {
     colorScheme: 'dark',
     reducedMotion: 'no-preference',
   });
+
+  // Dados determinísticos: o RNG do Ruleset usa crypto.getRandomValues; fixa o
+  // valor 9 (d20 10) para criptografia de dados e conta cada rolagem feita.
+  await context.addInitScript(() => {
+    const original = Crypto.prototype.getRandomValues;
+    window.__vigiliaRolagens = 0;
+    Crypto.prototype.getRandomValues = function (array) {
+      if (array instanceof Uint32Array && array.length === 1) {
+        window.__vigiliaRolagens += 1;
+        array[0] = 9;
+        return array;
+      }
+      return original.call(this, array);
+    };
+  });
+
+  const rolagensFeitas = () => page.evaluate(() => window.__vigiliaRolagens ?? 0);
 
   const page = await context.newPage();
   const consoleErrors = [];
@@ -551,7 +728,7 @@ async function run() {
   check(await dialog.getByText('“O Mestre está pronto para narrar.”').isVisible(), 'teste de conexão mostra mensagem em pt-BR');
   await screenshot(page, '03-desktop-config-testada.png');
 
-  // 7. Salvar e enviar ação → estado de carregamento → resposta validada
+  // 7. Salvar e enviar ação → leitura + Ruleset + desfecho (turno com teste)
   await dialog.getByRole('button', { name: 'Salvar e enviar ação' }).click();
   await dialog.waitFor({ state: 'detached' });
   await page.getByText('O Mestre está lendo a cena…').waitFor({ timeout: 5000 });
@@ -561,48 +738,138 @@ async function run() {
   await screenshot(page, '04-desktop-carregando.png');
 
   await page.locator('.master-prose').getByText('Odila limpa o balcão com um pano que já foi branco').waitFor({ timeout: 15_000 });
+  // A leitura e o cartão aparecem antes do desfecho (etapa 2 em andamento).
+  await page.locator('.roll-card').waitFor({ timeout: 5000 });
+  check(await page.locator('.roll-card').isVisible(), 'cartão de resultado visível já na etapa de desfecho');
+  check(await page.locator('.roll-card').getByText('O Mestre está narrando o desfecho…').isVisible(), 'cartão mantém leitura e rolagem com aviso de desfecho em andamento');
+  check(await page.getByText('A rolagem já foi feita; aguarde o desfecho para enviar outra ação.').isVisible(), 'compositor informa a etapa de desfecho');
+  check(await page.locator('.send-button').isDisabled(), 'envio continua desabilitado durante o desfecho');
+  await settleFonts(page);
+  await screenshot(page, '04b-desktop-desfecho-carregando.png');
+
+  await page.locator('.master-prose').getByText('Você acompanha o gesto de Odila').waitFor({ timeout: 15_000 });
   check(await page.locator('.player-action').first().isVisible(), 'ação do jogador registrada na crônica');
   check(await page.getByText('JSON validado').isVisible(), 'metadados exibem JSON validado');
   check(await page.locator('.master-meta').getByText('Google Gemini').isVisible(), 'metadados exibem provedor');
   check(await page.locator('.master-meta').getByText('gemini-3.8-flash', { exact: true }).isVisible(), 'metadados exibem modelo');
-  check(await page.locator('.check-card').isVisible(), 'cartão de teste proposto visível');
-  check(await page.locator('.check-card').getByText('Percepção', { exact: true }).isVisible(), 'perícia do teste proposto');
-  check(await page.locator('.check-card').getByText('Dificuldade média').isVisible(), 'dificuldade traduzida');
-  check(await page.locator('.check-card').getByText(/A rolagem entra na Fase 1B/).isVisible(), 'nota de que a rolagem entra na Fase 1B');
+  check(await page.locator('.master-meta').getByText('2 chamadas').isVisible(), 'turno com teste exibe 2 chamadas lógicas');
+  check((await page.locator('.master-meta').getByText('Formato corrigido').count()) === 0, 'turno normal sem reparo de formato');
+  const primeiroCartao = page.locator('.roll-card').first();
+  check(await primeiroCartao.getByText('Resultado do teste').isVisible(), 'cartão de resultado do teste visível');
+  check(await primeiroCartao.getByText('Percepção', { exact: true }).isVisible(), 'perícia resolvida pelo Ruleset exibida');
+  check(await primeiroCartao.getByText('Dificuldade média', { exact: true }).isVisible(), 'dificuldade traduzida no cartão');
+  check(await primeiroCartao.getByText('CD 13', { exact: true }).isVisible(), 'CD exibido no cartão');
+  check(await primeiroCartao.getByText('d20 10', { exact: true }).isVisible(), 'dado determinístico exibido (d20 10)');
+  check(
+    (await primeiroCartao.locator('.roll-fact', { hasText: 'Modificador' }).innerText()).includes('+2'),
+    'modificador do Viajante exibido',
+  );
+  check(
+    (await primeiroCartao.locator('.roll-fact', { hasText: 'Proficiência' }).innerText()).includes('+2'),
+    'proficiência exibida',
+  );
+  check(await primeiroCartao.getByText('Sucesso', { exact: true }).isVisible(), 'veredito de sucesso exibido com texto');
+  check(await primeiroCartao.getByText(/total 14 — Sucesso\./).isVisible(), 'resumo mecânico determinístico do Ruleset exibido');
+  check((await page.locator('.roll-card').getByText(/A rolagem entra na Fase 1B/).count()) === 0, 'nota provisória da Fase 1A removida');
   check(await page.getByText('Sugestões do Mestre').isVisible(), 'sugestões atualizadas após resposta');
   check((await page.locator('.suggestions .suggestion').count()) === 3, 'três sugestões do Mestre');
+  check(await page.getByRole('button', { name: /Pergunto a Odila o que há na sala dos fundos/ }).isVisible(), 'sugestões vêm do desfecho');
   check(await page.locator('.setup-card').count() === 0, 'cartão de configuração some após configurar');
-  check(await page.locator('.phase-checks li[data-done="true"]').count() === 3, 'checklist da Fase 1A completo');
+  check(await page.locator('.phase-card').getByText('Fase 1B').isVisible(), 'cartão de fase atualizado para Fase 1B');
+  check(await page.locator('.phase-checks li[data-done="true"]').count() === 4, 'checklist da Fase 1B completo');
   check((await page.evaluate(() => sessionStorage.length)) > 0, 'chave mantida apenas na sessão por padrão');
   check((await page.evaluate(() => localStorage.length)) === 0, 'chave não vai para localStorage sem marcar “lembrar”');
+  check((await rolagensFeitas()) === 1, 'turno com teste rolou exatamente um dado');
+  check((await page.locator('.sr-only[role="status"]').textContent()) === 'Desfecho narrado pelo Mestre.', 'aria-live anuncia o turno concluído sem duplicar a narração');
   await noHorizontalOverflow(page, 'desktop após turno');
   await settleFonts(page);
   await screenshot(page, '05-desktop-turno.png');
 
-  // 8. Ação livre com resposta fora do contrato → reparo automático
+  // 8. Leitura fora do contrato → reparo único na etapa 1 → desfecho
   await page.locator('#action-input').fill('Pergunto a Odila sobre o corvo.');
   await page.locator('#action-input').press('Enter');
   await page.locator('.master-prose').getByText('Ao ouvir o nome do corvo, Odila para de limpar o balcão').waitFor({ timeout: 15_000 });
-  check(gemini.calls.repairs === 1, 'JSON inválido disparou exatamente uma tentativa de reparo');
-  check(await page.locator('.master-meta').last().getByText('Formato corrigido').isVisible(), 'metadado “Formato corrigido” exibido');
-  check(await page.locator('.check-card').last().getByText('Dificuldade difícil').isVisible(), 'segundo teste proposto exibido');
-  check(await page.locator('.turn').count() === 2, 'dois turnos na crônica');
+  await page.locator('.master-prose').getByText('Odila sustenta o seu olhar sem recuar').waitFor({ timeout: 15_000 });
+  check(gemini.calls.decisionRepairs === 1 && gemini.calls.repairs === 1, 'JSON inválido na leitura disparou exatamente um reparo');
+  check(gemini.calls.lastDecisionRepairPrompt.includes('# Correção obrigatória de formato — etapa de leitura'), 'reparo da leitura usa o prompt da etapa 1');
+  check(await page.locator('.master-meta').last().getByText('Formato corrigido na leitura').isVisible(), 'metadado indica reparo na leitura');
+  check(await page.locator('.master-meta').last().getByText('3 chamadas').isVisible(), 'turno com reparo na leitura exibe 3 chamadas lógicas');
+  const segundoCartao = page.locator('.roll-card').last();
+  check(await segundoCartao.getByText('Intimidação', { exact: true }).isVisible(), 'perícia do teste reparado exibida');
+  check(await segundoCartao.getByText('Dificuldade difícil', { exact: true }).isVisible(), 'dificuldade difícil exibida');
+  check(await segundoCartao.getByText(/total 9 — Falha\./).isVisible(), 'falha determinística exibida no cartão');
+  check((await page.locator('.turn').count()) === 2, 'dois turnos na crônica');
   await settleFonts(page);
-  await screenshot(page, '06-desktop-reparo.png');
+  await screenshot(page, '06-desktop-reparo-leitura.png');
 
-  // 9. Erro 429 e nova tentativa
+  // 9. 429 no desfecho: a rolagem é mantida e o retry refaz só o desfecho
   await page.locator('#action-input').fill('Peço a lista de nomes, mesmo sem saber da cota.');
   await page.locator('.send-button').click();
   await page.locator('.turn-error[role="alert"]').waitFor({ timeout: 10_000 });
-  check(await page.locator('.turn-error').getByText('O limite gratuito do Google Gemini foi atingido.').isVisible(), 'erro de cota exibido com mensagem amigável');
+  check(await page.locator('.turn-error').getByText('O limite gratuito do Google Gemini foi atingido.').isVisible(), 'erro de cota no desfecho exibido com mensagem amigável');
+  check((await page.locator('.turn-error .error-hint').textContent()).includes('2 requisições'), 'dica do 429 cita o custo de 2 requisições');
+  check((await page.locator('.turn-error .error-hint').textContent()).includes('modo econômico'), 'dica do 429 sugere o modo econômico');
+  check((await page.locator('.turn-error .error-roll-note').textContent()).includes('A rolagem já foi feita pelo Ruleset e foi mantida'), 'erro no desfecho avisa que a rolagem foi mantida');
   check(await page.locator('.turn-error').getByRole('button', { name: 'Tentar novamente' }).isVisible(), 'botão de tentar novamente disponível');
+  const terceiroCartao = page.locator('.roll-card').last();
+  check(await terceiroCartao.getByText('Persuasão', { exact: true }).isVisible(), 'cartão do teste permanece visível após erro no desfecho');
+  check(await terceiroCartao.getByText(/total 9 — Falha\./).isVisible(), 'resultado mecânico permanece visível após erro no desfecho');
+  check(await page.getByRole('button', { name: /Observo para onde ela esconde as mãos/ }).isVisible(), 'sugestões da leitura continuam disponíveis no erro do desfecho');
+  const rolagensAntesDoRetry = await rolagensFeitas();
+  const decisoesAntesDoRetry = gemini.calls.decisions;
+  const chamadasAntesDoRetry = gemini.calls.total;
+  check(rolagensAntesDoRetry === 3, 'três rolagens até aqui (uma por teste)');
   await settleFonts(page);
-  await screenshot(page, '07-desktop-erro.png');
+  await screenshot(page, '07-desktop-erro-desfecho.png');
   await page.locator('.turn-error').getByRole('button', { name: 'Tentar novamente' }).click();
-  await page.locator('.master-prose').getByText('Odila encosta o pano no ombro').waitFor({ timeout: 15_000 });
+  await page.locator('.master-prose').getByText('Odila solta o pano sobre o balcão e não responde').waitFor({ timeout: 15_000 });
   check((await page.locator('.turn').count()) === 3, 'terceiro turno concluído após nova tentativa');
   check((await page.locator('.turn-error').count()) === 0, 'erro some após nova tentativa');
-  check(await page.locator('.master-reply').last().getByText('JSON validado').isVisible(), 'resposta da nova tentativa validada');
+  check((await rolagensFeitas()) === rolagensAntesDoRetry, 'retry do desfecho não rolou dados de novo');
+  check(gemini.calls.decisions === decisoesAntesDoRetry, 'retry do desfecho não refez a leitura');
+  check(gemini.calls.total === chamadasAntesDoRetry + 1, 'retry do desfecho fez exatamente uma nova chamada HTTP');
+  check(await page.locator('.master-meta').last().getByText('JSON validado').isVisible(), 'resposta da nova tentativa validada');
+  check(await page.locator('.master-meta').last().getByText('2 chamadas').isVisible(), 'metadados do turno retomado contam leitura + desfecho');
+  const cartaoAposRetry = page.locator('.roll-card').last();
+  check(
+    (await cartaoAposRetry.getByText('d20 10', { exact: true }).isVisible()) &&
+      (await cartaoAposRetry.getByText(/total 9 — Falha\./).isVisible()),
+    'cartão mantém o mesmo dado e total após o retry',
+  );
+  await settleFonts(page);
+  await screenshot(page, '07b-desktop-retry-desfecho.png');
+
+  // 9b. Desfecho fora do contrato → reparo único na etapa 2
+  await page.locator('#action-input').fill('Pergunto quem costumava recolher as listas.');
+  await page.locator('#action-input').press('Enter');
+  await page.locator('.master-prose').getByText('A pergunta fica no ar entre vocês').waitFor({ timeout: 15_000 });
+  await page.locator('.master-prose').getByText('Você repara que a porta dos fundos foi entreaberta de dentro para fora').waitFor({ timeout: 15_000 });
+  check(gemini.calls.outcomeRepairs === 1, 'JSON inválido no desfecho disparou exatamente um reparo');
+  check(gemini.calls.lastOutcomeRepairPrompt.includes('# Correção obrigatória de formato — etapa de desfecho'), 'reparo do desfecho usa o prompt da etapa 2');
+  check(gemini.calls.lastOutcomeRepairPrompt.includes('# Resultado mecânico (já decidido pelo Ruleset'), 'reparo do desfecho recebe o resultado mecânico do Ruleset');
+  check(await page.locator('.master-meta').last().getByText('Formato corrigido no desfecho').isVisible(), 'metadado indica reparo no desfecho');
+  check(await page.locator('.master-meta').last().getByText('3 chamadas').isVisible(), 'turno com reparo no desfecho exibe 3 chamadas lógicas');
+  const quartoCartao = page.locator('.roll-card').last();
+  check(await quartoCartao.getByText('Investigação', { exact: true }).isVisible(), 'perícia do teste de diálogo exibida');
+  check(await quartoCartao.getByText(/total 13 — Sucesso\./).isVisible(), 'sucesso determinístico exibido no cartão');
+  check((await rolagensFeitas()) === 4, 'reparo no desfecho não rolou dados extras');
+  check((await page.locator('.turn').count()) === 4, 'quarto turno concluído');
+  await settleFonts(page);
+  await screenshot(page, '07c-desktop-reparo-desfecho.png');
+
+  // 9c. Turno sem teste: uma única chamada, nenhuma rolagem, nenhum cartão
+  const chamadasAntesSemTeste = gemini.calls.total;
+  const cartoesAntesSemTeste = await page.locator('.roll-card').count();
+  await page.locator('#action-input').fill('Sento no banco mais próximo e espero ela continuar.');
+  await page.locator('#action-input').press('Enter');
+  await page.locator('.master-prose').getByText('Você senta no banco mais próximo').waitFor({ timeout: 15_000 });
+  check(gemini.calls.total === chamadasAntesSemTeste + 1, 'turno sem teste fez uma única chamada');
+  check((await page.locator('.roll-card').count()) === cartoesAntesSemTeste, 'turno sem teste não criou cartão de rolagem');
+  check((await rolagensFeitas()) === 4, 'turno sem teste não rolou dados');
+  check(await page.locator('.master-meta').last().getByText('1 chamada').isVisible(), 'metadados do turno sem teste exibem 1 chamada');
+  check((await page.locator('.master-meta').last().getByText('Formato corrigido').count()) === 0, 'turno sem teste sem reparo');
+  check(await page.getByRole('button', { name: /Agradeço o copo e pergunto quem paga o dízimo/ }).isVisible(), 'sugestões do turno sem teste exibidas');
+  check((await page.locator('.turn').count()) === 5, 'quinto turno concluído');
 
   // 10. Retomar configurações com chave salva
   await page.getByRole('button', { name: /Configurações do Mestre de IA/ }).click();
@@ -625,13 +892,46 @@ async function run() {
   check(openrouter.calls.total === 2, 'exaustão de raciocínio repetiu internamente uma vez');
   check(openrouter.calls.efforts[0] === 'minimal' && openrouter.calls.efforts[1] === 'low', 'escada usou effort minimal e depois low');
   check(openrouter.calls.maxTokens[0] === 8192, 'roteador pediu orçamento ampliado de 8192 tokens');
-  check((await page.locator('.turn').count()) === 4, 'quarto turno concluído via OpenRouter');
+  check((await page.locator('.turn').count()) === 6, 'sexto turno concluído via OpenRouter');
   check(await page.locator('.master-meta').last().getByText('via liquid/lfm-3-1.7b:free').isVisible(), 'metadados exibem o modelo roteado');
+  check(await page.locator('.master-meta').last().getByText('1 chamada').isVisible(), 'turno sem teste do roteador conta 1 chamada lógica');
   check((await page.locator('.master-meta').last().getByText('Formato corrigido').count()) === 0, 'escada interna não é marcada como reparo de formato');
+  check((await rolagensFeitas()) === 4, 'turno sem teste via roteador não rolou dados');
   await settleFonts(page);
   await screenshot(page, '08b-desktop-roteador.png');
-  await page.keyboard.press('Escape');
+
+  // 10c. Modo econômico: preferência local, 1 chamada em ação com teste
+  await page.getByRole('button', { name: /Configurações do Mestre de IA/ }).click();
+  await dialog.waitFor({ state: 'visible' });
+  check(await dialog.getByRole('checkbox', { name: /Modo econômico/ }).isVisible(), 'opção de modo econômico visível nas configurações');
+  check(await dialog.getByText(/1 requisição da sua cota em vez de 2/).isVisible(), 'explicação do modo econômico visível');
+  await dialog.getByRole('checkbox', { name: /Modo econômico/ }).click();
+  await screenshot(page, '08c-desktop-config-economico.png');
+  // Volta ao Gemini para medir o modo econômico contra o mock de duas etapas.
+  await dialog.locator('label.provider-card', { hasText: 'Google Gemini' }).click();
+  await page.locator('#api-key').fill('AIza-chave-ficticia-de-teste');
+  await dialog.getByRole('button', { name: 'Salvar e usar' }).click();
   await dialog.waitFor({ state: 'detached' });
+  const prefsSalvas = await page.evaluate(() => localStorage.getItem('vigilia.prefs.v1'));
+  check(prefsSalvas === '{"modoEconomico":true}', 'preferência do modo econômico persiste em vigilia.prefs.v1');
+  check(await page.locator('.mode-badge').isVisible(), 'selo de modo econômico visível no compositor');
+  const chamadasAntesEconomia = gemini.calls.total;
+  const desfechosAntesEconomia = gemini.calls.outcomes;
+  await page.locator('#action-input').fill('Observo o salão e procuro quem esteja prestando atenção em mim.');
+  await page.locator('#action-input').press('Enter');
+  await page.locator('.master-prose').getByText('Você corre os olhos pelo salão').waitFor({ timeout: 15_000 });
+  await page.locator('.master-meta').last().getByText('1 chamada').waitFor({ timeout: 15_000 });
+  check(gemini.calls.total === chamadasAntesEconomia + 1, 'modo econômico usou 1 chamada no turno com teste');
+  check(gemini.calls.outcomes === desfechosAntesEconomia, 'modo econômico não chamou a etapa de desfecho');
+  check((await rolagensFeitas()) === 5, 'modo econômico ainda rolou o dado pelo Ruleset');
+  const cartaoEconomico = page.locator('.roll-card').last();
+  check(await cartaoEconomico.getByText(/total 14 — Sucesso\./).isVisible(), 'resultado do teste exibido no modo econômico');
+  check(await cartaoEconomico.getByText(/Modo econômico: o Ruleset resolveu o teste/).isVisible(), 'cartão explica o modo econômico');
+  check(await page.locator('.master-meta').last().getByText('Modo econômico', { exact: true }).isVisible(), 'metadados marcam modo econômico');
+  check(await page.getByRole('button', { name: /Anoto mentalmente o rosto do homem de casaco cinza/ }).isVisible(), 'sugestões do modo econômico vêm da leitura');
+  check((await page.locator('.turn').count()) === 7, 'sétimo turno concluído no modo econômico');
+  await settleFonts(page);
+  await screenshot(page, '08d-desktop-economico.png');
 
   // 11. Compacto / mobile
   await page.setViewportSize({ width: 390, height: 844 });

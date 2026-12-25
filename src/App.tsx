@@ -1,21 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { requestDmTurn } from './ai/client';
-import { toAIRequestError } from './ai/errors';
 import { clearAISettings, loadAISettings, saveAISettings, type LoadedAISettings } from './ai/keyStore';
+import { criarNarradorIA } from './ai/narrator';
 import type { DmSuggestion } from './ai/schema';
-import type { AIConfig, HistoryTurn } from './ai/types';
-import type { ChronicleTurn, PendingAction, TurnErrorInfo } from './app/types';
+import type { AIConfig } from './ai/types';
+import { carregarPreferencias, salvarPreferencias, type Preferencias } from './app/prefs';
+import {
+  criarTurno,
+  executarEtapaDesfecho,
+  executarEtapaLeitura,
+  modoDePreferencia,
+  type DependenciasTurno,
+} from './app/turn';
+import type { ChronicleTurn, PendingAction } from './app/types';
 import { AdventureRail } from './components/AdventureRail';
 import { CharacterCreation } from './components/CharacterCreation';
 import { Chronicle } from './components/Chronicle';
-import { ComposerDock } from './components/ComposerDock';
+import { ComposerDock, type EtapaCarregamento } from './components/ComposerDock';
 import { IconWifiOff } from './components/Icons';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SheetPanel } from './components/SheetPanel';
 import { TopBar } from './components/TopBar';
-import { placeholderAdventure, placeholderWorld } from './content/placeholderWorld';
+import { placeholderAdventure, placeholderWorld, placeholderWorldBundle } from './content/placeholderWorld';
 import { criarEstadoInicial } from './game/campaign';
 import type { CharacterSheet } from './game/character';
+import { d20Medio } from './game/rules/d20Medio';
 import type { CampaignState } from './game/schema';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { useMediaQuery } from './hooks/useMediaQuery';
@@ -33,42 +41,35 @@ function createTurnId(): string {
   return `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function toTurnErrorInfo(error: unknown): TurnErrorInfo {
-  const normalized = toAIRequestError(error);
-  return {
-    code: normalized.code,
-    message: normalized.userMessage,
-    hint: normalized.hint,
-    detail: normalized.detail,
-  };
+function turnoEmAndamento(turns: readonly ChronicleTurn[]): boolean {
+  return turns.some((turn) => turn.phase === 'pendente-leitura' || turn.phase === 'pendente-desfecho');
 }
 
-function historyFrom(turns: ChronicleTurn[]): HistoryTurn[] {
-  return turns.flatMap((turn) => {
-    if (turn.status !== 'complete' || !turn.response) {
-      return [];
-    }
-    return [
-      { autor: 'jogador' as const, texto: turn.action },
-      { autor: 'mestre' as const, texto: turn.response.narracao },
-    ];
-  });
+/** Dependências de produção: narrador do provedor configurado + Ruleset real. */
+function criarDependencias(config: AIConfig): DependenciasTurno {
+  return {
+    narrador: criarNarradorIA(config),
+    ruleset: d20Medio,
+    bundle: placeholderWorldBundle,
+  };
 }
 
 export default function App() {
   const [settings, setSettings] = useState<LoadedAISettings | null>(() => loadAISettings());
+  const [prefs, setPrefs] = useState<Preferencias>(() => carregarPreferencias());
   const [campaign, setCampaign] = useState<CampaignState | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null);
   const [turns, setTurns] = useState<ChronicleTurn[]>([]);
   const [draft, setDraft] = useState('');
-  const [liveMessage, setLiveMessage] = useState('');
+  const [live, setLive] = useState<{ seq: number; text: string }>({ seq: 0, text: '' });
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   );
 
   const turnsRef = useRef<ChronicleTurn[]>([]);
+  const campaignRef = useRef<CampaignState | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const isCompact = useMediaQuery('(max-width: 1180px)');
   const { canInstall, install } = useInstallPrompt();
@@ -77,6 +78,15 @@ export default function App() {
     const next = updater(turnsRef.current);
     turnsRef.current = next;
     setTurns(next);
+  };
+
+  const applyCampaign = (next: CampaignState | null) => {
+    campaignRef.current = next;
+    setCampaign(next);
+  };
+
+  const announce = (text: string) => {
+    setLive((previous) => ({ seq: previous.seq + 1, text }));
   };
 
   const openSettings = useCallback(() => {
@@ -130,26 +140,64 @@ export default function App() {
     feed.scrollTo({ top: feed.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
   }, [turns]);
 
-  async function runTurnRequest(turnId: string, action: string, history: HistoryTurn[], config: AIConfig) {
-    try {
-      const result = await requestDmTurn(config, { action, history });
-      const patch: Partial<ChronicleTurn> = {
-        status: 'complete',
-        response: result.data,
-        meta: result.meta,
-        error: undefined,
-      };
-      updateTurns((current) => current.map((turn) => (turn.id === turnId ? { ...turn, ...patch } : turn)));
-      setLiveMessage(`Resposta do Mestre recebida e validada. ${result.data.narracao.slice(0, 160)}`);
-    } catch (error) {
-      const info = toTurnErrorInfo(error);
-      const patch: Partial<ChronicleTurn> = {
-        status: 'error',
-        error: info,
-        response: undefined,
-        meta: undefined,
-      };
-      updateTurns((current) => current.map((turn) => (turn.id === turnId ? { ...turn, ...patch } : turn)));
+  /**
+   * Conduz o turno do estado atual até onde der:
+   * - `pendente-leitura`: etapa 1 (leitura + resolução pelo Ruleset, se houver teste);
+   * - `pendente-desfecho`: etapa 2 (desfecho), usada também no retry que reusa a rolagem.
+   * Falhas viram `phase: 'erro'` com a etapa registrada; nenhuma rolagem é repetida.
+   */
+  async function executarFluxo(
+    config: AIConfig,
+    turnoInicial: ChronicleTurn,
+    turnsAnteriores: ChronicleTurn[],
+    estadoInicial: CampaignState,
+  ) {
+    const deps = criarDependencias(config);
+    let turno = turnoInicial;
+    let estado = estadoInicial;
+
+    if (turno.phase === 'pendente-leitura') {
+      const leitura = await executarEtapaLeitura(deps, {
+        turn: turno,
+        estado,
+        turnsAnteriores,
+      });
+      turno = leitura.turn;
+      estado = leitura.estado;
+      updateTurns((current) => current.map((item) => (item.id === turno.id ? turno : item)));
+      applyCampaign(estado);
+
+      if (turno.phase === 'erro') {
+        return;
+      }
+
+      if (turno.resolution) {
+        const resolucao = turno.resolution;
+        announce(
+          `Teste de ${resolucao.periciaLabel} resolvido: total ${resolucao.total}, ${
+            resolucao.sucesso ? 'sucesso' : 'falha'
+          }.`,
+        );
+      } else {
+        announce('Resposta do Mestre recebida.');
+      }
+
+      if (turno.phase !== 'pendente-desfecho') {
+        return;
+      }
+    }
+
+    const desfecho = await executarEtapaDesfecho(deps, {
+      turn: turno,
+      estado,
+      turnsAnteriores,
+    });
+    turno = desfecho.turn;
+    updateTurns((current) => current.map((item) => (item.id === turno.id ? turno : item)));
+    applyCampaign(desfecho.estado);
+
+    if (turno.phase === 'completa') {
+      announce('Desfecho narrado pelo Mestre.');
     }
   }
 
@@ -158,47 +206,66 @@ export default function App() {
     if (action.length < 2) {
       return;
     }
+    const estado = campaignRef.current;
+    if (!estado) {
+      return;
+    }
 
-    const history = historyFrom(turnsRef.current);
-    const turnId = createTurnId();
-    const newTurn: ChronicleTurn = {
-      id: turnId,
+    const turnsAnteriores = [...turnsRef.current];
+    const newTurn = criarTurno({
+      id: createTurnId(),
       action,
       tag: pending.tag,
       createdAt: new Date().toISOString(),
-      status: 'pending',
-    };
+      mode: modoDePreferencia(prefs.modoEconomico),
+    });
 
     updateTurns((current) => [...current, newTurn]);
-    await runTurnRequest(turnId, action, history, config);
+    await executarFluxo(config, newTurn, turnsAnteriores, estado);
   }
 
   function handleRetry(turnId: string) {
     if (!settings) {
       return;
     }
-    if (turnsRef.current.some((turn) => turn.status === 'pending')) {
+    const current = turnsRef.current;
+    if (turnoEmAndamento(current)) {
       return;
     }
-    const target = turnsRef.current.find((turn) => turn.id === turnId);
-    if (!target) {
+    const target = current.find((turn) => turn.id === turnId);
+    if (!target || target.phase !== 'erro') {
+      return;
+    }
+    // Retry só no turno mais recente: turnos antigos ficam como registro do que houve.
+    if (current[current.length - 1]?.id !== turnId) {
+      return;
+    }
+    const estado = campaignRef.current;
+    if (!estado) {
       return;
     }
 
-    const history = historyFrom(turnsRef.current.filter((turn) => turn.id !== turnId));
-    const patch: Partial<ChronicleTurn> = {
-      status: 'pending',
-      response: undefined,
-      meta: undefined,
-      error: undefined,
-    };
-    updateTurns((current) => current.map((turn) => (turn.id === turnId ? { ...turn, ...patch } : turn)));
-    void runTurnRequest(turnId, target.action, history, settings.config);
+    const turnsAnteriores = current.filter((turn) => turn.id !== turnId);
+    const retomado: ChronicleTurn =
+      target.error?.etapa === 'desfecho' && target.decision && target.resolution && target.meta
+        ? { ...target, phase: 'pendente-desfecho', outcome: undefined, error: undefined }
+        : {
+            ...target,
+            phase: 'pendente-leitura',
+            decision: undefined,
+            resolution: undefined,
+            outcome: undefined,
+            error: undefined,
+            meta: undefined,
+          };
+
+    updateTurns((items) => items.map((item) => (item.id === turnId ? retomado : item)));
+    void executarFluxo(settings.config, retomado, turnsAnteriores, estado);
   }
 
   function handleSubmitDraft() {
     const action = draft.trim();
-    if (action.length < 2 || turnsRef.current.some((turn) => turn.status === 'pending')) {
+    if (action.length < 2 || turnoEmAndamento(turnsRef.current)) {
       return;
     }
 
@@ -213,7 +280,7 @@ export default function App() {
   }
 
   function handleSuggestion(suggestion: DmSuggestion) {
-    if (turnsRef.current.some((turn) => turn.status === 'pending')) {
+    if (turnoEmAndamento(turnsRef.current)) {
       return;
     }
 
@@ -249,6 +316,12 @@ export default function App() {
     setPendingAction(null);
   }
 
+  function handleModoEconomicoChange(modoEconomico: boolean) {
+    const next: Preferencias = { ...prefs, modoEconomico };
+    setPrefs(next);
+    salvarPreferencias(next);
+  }
+
   function handleInstall() {
     void install();
   }
@@ -262,26 +335,38 @@ export default function App() {
   }
 
   function handleCreateCharacter(ficha: CharacterSheet) {
-    setCampaign(criarEstadoInicial(ficha, placeholderWorld, placeholderAdventure));
+    applyCampaign(criarEstadoInicial(ficha, placeholderWorld, placeholderAdventure));
     resetChronicle();
-    setLiveMessage(`Personagem ${ficha.nome} criado. A abertura da aventura está pronta.`);
+    announce(`Personagem ${ficha.nome} criado. A abertura da aventura está pronta.`);
   }
 
   function handleNewCharacter() {
-    setCampaign(null);
+    applyCampaign(null);
     resetChronicle();
-    setLiveMessage('Criação de novo personagem aberta.');
+    announce('Criação de novo personagem aberta.');
   }
 
   const character = campaign?.personagem ?? null;
-  const isLoading = turns.some((turn) => turn.status === 'pending');
-  const completedTurns = turns.filter((turn) => turn.status === 'complete' && turn.response);
-  const latestCompleted = completedTurns[completedTurns.length - 1] ?? null;
-  const suggestions: DmSuggestion[] = latestCompleted?.response
-    ? latestCompleted.response.sugestoes
-    : placeholderAdventure.sugestoesIniciais;
-  const suggestionsSource: 'initial' | 'master' = latestCompleted?.response ? 'master' : 'initial';
-  const jsonValidated = completedTurns.length > 0;
+  const pendingTurn = turns.find(
+    (turn) => turn.phase === 'pendente-leitura' || turn.phase === 'pendente-desfecho',
+  );
+  const loadingStage: EtapaCarregamento | null = pendingTurn
+    ? pendingTurn.phase === 'pendente-desfecho'
+      ? 'desfecho'
+      : 'leitura'
+    : null;
+  const isLoading = loadingStage !== null;
+  const latestTurn = turns[turns.length - 1] ?? null;
+  const latestSuggestionTurn = [...turns]
+    .reverse()
+    .find((turn) => turn.decision !== undefined || turn.outcome !== undefined);
+  const suggestions: DmSuggestion[] =
+    latestSuggestionTurn?.outcome?.sugestoes ??
+    latestSuggestionTurn?.decision?.sugestoes ??
+    placeholderAdventure.sugestoesIniciais;
+  const suggestionsSource: 'initial' | 'master' = latestSuggestionTurn ? 'master' : 'initial';
+  const jsonValidated = turns.some((turn) => turn.decision !== undefined);
+  const hasResolvedTest = turns.some((turn) => turn.resolution !== undefined);
 
   return (
     <div className="app-shell">
@@ -315,6 +400,7 @@ export default function App() {
             onClose={closeMobilePanel}
             hasKey={Boolean(settings)}
             jsonValidated={jsonValidated}
+            hasResolvedTest={hasResolvedTest}
           />
 
           <main className="chronicle" id="mesa" aria-label="Mesa de prova">
@@ -322,6 +408,7 @@ export default function App() {
               turns={turns}
               hasConfig={Boolean(settings)}
               busy={isLoading}
+              latestTurnId={latestTurn?.id ?? null}
               onOpenSettings={openSettings}
               onRetry={handleRetry}
               feedRef={feedRef}
@@ -329,9 +416,10 @@ export default function App() {
             <ComposerDock
               suggestions={suggestions}
               suggestionsSource={suggestionsSource}
-              isLoading={isLoading}
+              loadingStage={loadingStage}
               draft={draft}
               hasKey={Boolean(settings)}
+              modoEconomico={prefs.modoEconomico}
               onDraftChange={setDraft}
               onSubmit={handleSubmitDraft}
               onSuggestion={handleSuggestion}
@@ -359,6 +447,8 @@ export default function App() {
         <SettingsPanel
           current={settings}
           hasPendingAction={pendingAction !== null}
+          modoEconomico={prefs.modoEconomico}
+          onModoEconomicoChange={handleModoEconomicoChange}
           onClose={closeSettings}
           onSave={handleSaveSettings}
           onRemove={handleRemoveKey}
@@ -366,7 +456,7 @@ export default function App() {
       )}
 
       <p className="sr-only" role="status" aria-live="polite">
-        {liveMessage}
+        <span key={live.seq}>{live.text}</span>
       </p>
     </div>
   );

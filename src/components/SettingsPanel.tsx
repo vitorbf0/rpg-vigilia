@@ -22,6 +22,8 @@ import {
 interface SettingsPanelProps {
   current: LoadedAISettings | null;
   hasPendingAction: boolean;
+  modoEconomico: boolean;
+  onModoEconomicoChange: (ativo: boolean) => void;
   onClose: () => void;
   onSave: (config: AIConfig, remember: boolean) => void;
   onRemove: () => void;
@@ -39,7 +41,15 @@ function isPresetModel(provider: AIProviderId, model: string): boolean {
   return getProviderInfo(provider).modelos.some((preset) => preset.id === model);
 }
 
-export function SettingsPanel({ current, hasPendingAction, onClose, onSave, onRemove }: SettingsPanelProps) {
+export function SettingsPanel({
+  current,
+  hasPendingAction,
+  modoEconomico,
+  onModoEconomicoChange,
+  onClose,
+  onSave,
+  onRemove,
+}: SettingsPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
   const customModelRef = useRef<HTMLInputElement>(null);
@@ -385,6 +395,28 @@ export function SettingsPanel({ current, hasPendingAction, onClose, onSave, onRe
               <p className="field-help" id="model-help">
                 {providerInfo.notaCota}
               </p>
+            </section>
+
+            <section className="form-section economy-section" aria-labelledby="economy-heading">
+              <h3 className="field-label" id="economy-heading">
+                Cota e requisições
+              </h3>
+              <label className="remember-option">
+                <input
+                  type="checkbox"
+                  checked={modoEconomico}
+                  onChange={(event) => onModoEconomicoChange(event.target.checked)}
+                  aria-describedby="economy-help"
+                />
+                <span className="remember-copy">
+                  <span className="remember-title">Modo econômico</span>
+                  <span className="remember-help" id="economy-help">
+                    Ações com teste usam 1 requisição da sua cota em vez de 2: o Ruleset resolve o teste e a
+                    IA não narra um desfecho separado. Vale a partir do próximo turno e fica salvo só neste
+                    navegador (não entra na chave nem em exportações).
+                  </span>
+                </span>
+              </label>
             </section>
 
             <section className="form-section privacy-section" aria-label="Privacidade e segurança">

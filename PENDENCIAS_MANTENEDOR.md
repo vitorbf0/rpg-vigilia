@@ -1,12 +1,14 @@
-# Pendências do mantendedor — Vigília
+# Pendências do mantenedor — Vigília
 
 **Propósito:** reunir, em um só lugar, tudo o que depende da sua ação para o projeto seguir. Quando você me questionar sobre uma pendência, eu executo a parte técnica (código, testes, build, deploy, documentação) e você foca apenas no que só você pode fazer (chaves reais, testes ao vivo, decisões de conteúdo/licença/cânone).
 
 **Como usar:** cada item tem Prioridade (P1 = bloqueia o andamento, P2 = importante, P3 = opcional/contínuo), a ação esperada de você, o motivo e o critério de encerramento. Itens marcados **Portão V** exigem chaves reais e site publicado — nenhum teste automatizado os substitui.
 
+> **Contexto em 2026-12-23:** as Fases 1A, 1A.1 e **1B** foram concluídas (a 1B é publicada nesta entrega). A próxima entrega técnica é a **1B.1** (IA assistida opcional na criação — `Q-015`, `D-027`, `B-14`), depois **1C** (saves) e **1D** (0.2.0). O Portão V segue **parcial/pendente** e é obrigatório antes da 1D e de qualquer divulgação pública — e agora inclui a validação ao vivo do turno v2 (2 chamadas) e do modo econômico (1 chamada).
+
 ---
 
-## P1 — Bloqueantes do andamento (fazer antes de iniciar 1B/1D e da divulgação pública)
+## P1 — Bloqueantes do andamento (fazer antes da 1D e da divulgação pública)
 
 ### P1-1. Portão V — OpenRouter: “Testar conexão” com sucesso
 **Onde está registrado:** `docs/ROADMAP.md` §4 (status atual e critério de saída), `docs/PROVEDORES.md` §4 checklist item 1 e §4.1 (linha de 2026-12-23 com 429 no GLM sem detalhe transcrito).
@@ -45,13 +47,26 @@
 **Onde está registrado:** `docs/PROVEDORES.md` §4 (tabela itens 10, 11, 14) e `docs/ROADMAP.md` §4 (pendências exatas).
 
 **Ação esperada de você:**
-- **Item 10:** anotar após quantas ações seguidas surge o 429 e se a mensagem é clara (especialmente no GLM).
-- **Item 11:** clicar em **“Tentar novamente”** após um 429 real e confirmar que funciona (com a rolagem/turno preservados quando aplicável — a partir da 1B isso será mais relevante, mas o comportamento de retry já existe na interface).
+- **Item 10:** anotar após quantas ações seguidas surge o 429 e se a mensagem é clara (especialmente no GLM). Na 1B a dica deve citar que um turno com teste pode fazer **2 requisições** e sugerir o modo econômico (1 por turno), aguardar ou trocar provedor/modelo.
+- **Item 11:** clicar em **“Tentar novamente”** após um 429 real e confirmar que funciona. Na 1B o retry aparece só no turno mais recente; falha na leitura refaz a leitura e falha no desfecho reusa a mesma `ResolucaoTeste` (sem rerolar dados nem reaplicar efeitos).
 - **Item 14:** fazer o “Testar conexão” de um modelo com raciocínio (ex.: `openrouter/free` ou Nemotron) e confirmar que devolve texto no teste e em um turno; se o raciocínio estourar, que a mensagem explique isso.
 
-**Motivo:** são os únicos itens do checklist de OpenRouter ainda não fechados. Sem eles, o Portão V não atinge o critério de saída.
+**Motivo:** são itens do checklist de OpenRouter ainda não fechados. Sem eles, o Portão V não atinge o critério de saída.
 
 **Critério de encerramento:** itens 10, 11 e 14 marcados `[x]` em `PROVEDORES.md` §4, com observações registradas.
+
+---
+
+### P1-5. Portão V — Validar ao vivo o turno v2 e o modo econômico (1B)
+**Onde está registrado:** `docs/PROVEDORES.md` §4 itens 16–17 e §4.1 (“Ainda pendente”), `docs/ROADMAP.md` §4 e §3.2.
+
+**Ação esperada de você:** no site publicado, com chave real (Gemini ou OpenRouter):
+- **Turno v2 com teste (modo normal):** enviar uma ação que leve o Mestre a propor um teste e conferir as 2 chamadas lógicas (leitura → Ruleset → desfecho), o `RollCard` (perícia, dificuldade, CD, dados, modificador, proficiência, total, sucesso/falha, crítico quando houver), a narração do desfecho coerente com o resultado e `JSON validado` nas duas etapas. Se possível, forçar uma falha/429 na etapa 2 e usar “Tentar novamente” para confirmar que **não rerola** nem reaplica efeitos.
+- **Modo econômico:** ativar o toggle em Configurações, enviar outra ação com teste e conferir **1 chamada** (leitura), cartão de resultado + resumo mecânico + sugestões da leitura, selo “Modo econômico” e persistência da preferência (`vigilia.prefs.v1`) ao recarregar. Confirmar também que um 429 real exibe a dica citando “2 requisições”/modo econômico, se ocorrer.
+
+**Motivo:** toda a evidência ao vivo registrada em 2026-12-22/23 é do **turno v1** (uma chamada, sem rolagem). A 1B mudou o contrato (dois schemas por etapa), o orçamento (1–2 chamadas) e a interface (`RollCard`, modo econômico); nada disso foi exercitado ainda contra os provedores reais.
+
+**Critério de encerramento:** itens 16–17 marcados `[x]` em `PROVEDORES.md` §4, com data, provedor, modelo, resultado, latência e observações registrados em §4.1.
 
 ---
 
@@ -118,15 +133,20 @@
 
 | ID | O que é | Onde registrado | Impacto se não tratado | Quando pode exigir sua ação |
 |----|---------|-----------------|------------------------|-----------------------------|
-| T-02 | `buildDmTurnPrompt` hardcoded na cena de abertura (injeta todo o lore e segredo da NPC) | ROADMAP §3.4 | Não serve para o mundo real; custo de tokens e risco de vazamento de segredos | Fase 1B (prompt v2) |
+| T-03 | Histórico limitado (6 entradas / 420 + 1400 caracteres); sem resumo de campanha por IA | ROADMAP §3.4 | Perda de continuidade em campanhas longas | Resumo de campanha (Q-009) em 1C/2 |
+| T-04 | `transcricao` do save ainda é rasa; `ResolucaoTeste`/metadados vivem só no turno em memória | ROADMAP §3.4 | Sem persistência de turno/rolagem no save | 1C (transcrição rica e persistência) |
 | T-09 | Service worker `autoUpdate` pode recarregar a aba durante o uso | ROADMAP §3.4 | Pode interromper um turno em andamento na 1C+ | Fase 1C (coordenar com autosave) |
-| T-12 | Validação ao vivo parcial; catálogo pode envelhecer (modelos mudam/descontinuam) | ROADMAP §3.4 | “Testar conexão” pode falhar para presets específicos | Contínuo / Portão V |
+| T-12 | Validação ao vivo parcial (turnos v1); falta validar turno v2/modo econômico; catálogo pode envelhecer | ROADMAP §3.4 | “Testar conexão”/turno pode falhar para presets específicos | Portão V (contínuo + P1-1 a P1-5) |
 | T-14 | E2E não roda no CI; só local | ROADMAP §3.4 | Regressões de fluxo só aparecem se rodado localmente | Fase 4 (avaliar CI) |
 | T-16 | Licença não definida | ROADMAP §3.4 / Q-013 | Impede publicação como open source | Fase 4 (P2-2 acima) |
+| T-17 | Sem resumo de campanha gerado/armazenado | ROADMAP §3.4 | Continuidade longa depende do histórico limitado | 1C/2 (modo econômico e orçamento 1–2 chamadas já entregues na 1B) |
 | T-18 | Cobertura de acessibilidade limitada | ROADMAP §3.4 | Barreiras de a11y podem passar despercebidas | Fase 4 |
+| T-20 | Classe personalizada e companheiro são narrativos; IA assistida na criação adiada | ROADMAP §3.4 / Q-015 | Jogador pode esperar mecânica própria ou geração por IA | 1B.1 (`Q-015`, `D-027`, `B-14`); Fases 2/3 |
 | R-01 | CORS/política de provedor bloqueia a origem publicada | ROADMAP §14 | Turno para de funcionar na origem pública | Portão V / Fase 4 |
 | R-02 | Presets/modelos gratuitos mudam ou são descontinuados | ROADMAP §14 | Preset para de funcionar | Contínuo (revalidar no Portão V) |
-| R-03 | Cota gratuita baixa (429 frequente), agravada por 2 chamadas na 1B | ROADMAP §14 | Turnos falham por cota | 1B+ (modo econômico já previsto) |
+| R-03 | Cota gratuita baixa (429 frequente), agravada por 2 chamadas por turno com teste | ROADMAP §14 | Turnos falham por cota | Mitigado na 1B pelo modo econômico (1 chamada) e pela dica de 429; contínuo |
+
+_Resolvidas na 1B:_ T-02 (prompt hardcoded) e T-06 (perícia em texto livre) — ver `docs/ROADMAP.md` §3.4.
 
 ---
 
@@ -144,6 +164,6 @@
 1. Você me questiona sobre o item (ou eu trago quando for relevante).
 2. Você executa a ação que só você pode fazer (chave real, teste ao vivo, decisão de conteúdo/licença).
 3. Eu executo a parte técnica: ajusto código/testes/docs, registro o resultado datado, rodo `typecheck`, `test`, `build` e `test:e2e`, atualizo `PROVEDORES.md` §4/§4.1 e `ROADMAP.md` §4, e commito.
-4. Quando todas as P1 e P2 estiverem encerradas, o Portão V atinge o critério de saída e podemos iniciar a Fase 1B (e depois 1D, 0.2.0 e divulgação pública).
+4. Quando todas as P1 e P2 estiverem encerradas, o Portão V atinge o critério de saída e podemos seguir para a Fase 1B.1, 1C, 1D (0.2.0) e a divulgação pública.
 
 **Não há push automático:** qualquer deploy no GitHub Pages só acontece com seu pedido explícito de push para `main` (o workflow `.github/workflows/deploy.yml` dispara no push).

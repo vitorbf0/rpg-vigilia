@@ -123,7 +123,7 @@ export function aiErrorFromHttp(
         {
           status,
           detail,
-          hint: `Isso não quer dizer que a sua cota do ${providerLabel} acabou: o provedor do modelo está temporariamente limitado. ${waitHint}`,
+          hint: `Isso não quer dizer que a sua cota do ${providerLabel} acabou: o provedor do modelo está temporariamente limitado. ${waitHint} Cada turno com teste pode fazer 2 requisições ao provedor; ative o modo econômico nas configurações para usar 1 por turno.`,
         },
       );
     }
@@ -135,7 +135,7 @@ export function aiErrorFromHttp(
     return new AIRequestError('rate_limit', `O limite gratuito do ${providerLabel} foi atingido.`, {
       status,
       detail,
-      hint: `${waitHint} Se precisar continuar agora, troque de provedor ou modelo.`,
+      hint: `${waitHint} Cada turno com teste pode fazer 2 requisições ao provedor; ative o modo econômico nas configurações para usar 1 por turno, ou troque de provedor ou modelo.`,
     });
   }
 

@@ -3,12 +3,16 @@ import type { DmSuggestion } from '../ai/schema';
 import { skillTone } from '../lib/format';
 import { IconSend, IconSparkles } from './Icons';
 
+export type EtapaCarregamento = 'leitura' | 'desfecho';
+
 interface ComposerDockProps {
   suggestions: DmSuggestion[];
   suggestionsSource: 'initial' | 'master';
-  isLoading: boolean;
+  /** `null` quando nenhum turno está em andamento. */
+  loadingStage: EtapaCarregamento | null;
   draft: string;
   hasKey: boolean;
+  modoEconomico: boolean;
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
   onSuggestion: (suggestion: DmSuggestion) => void;
@@ -31,14 +35,16 @@ function SuggestionSkeletons() {
 export function ComposerDock({
   suggestions,
   suggestionsSource,
-  isLoading,
+  loadingStage,
   draft,
   hasKey,
+  modoEconomico,
   onDraftChange,
   onSubmit,
   onSuggestion,
 }: ComposerDockProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const isLoading = loadingStage !== null;
   const canSend = draft.trim().length >= 2 && !isLoading;
 
   useEffect(() => {
@@ -70,9 +76,13 @@ export function ComposerDock({
   };
 
   const showMasterLabel = suggestionsSource === 'master' || isLoading;
-  const label = isLoading ? 'O Mestre está respondendo' : showMasterLabel ? 'Sugestões do Mestre' : 'Por onde começar';
+  const loadingLabel =
+    loadingStage === 'desfecho' ? 'O Mestre está narrando o desfecho' : 'O Mestre está lendo a cena';
+  const label = isLoading ? loadingLabel : showMasterLabel ? 'Sugestões do Mestre' : 'Por onde começar';
   const hint = isLoading
-    ? 'Aguarde a resposta para enviar outra ação.'
+    ? loadingStage === 'desfecho'
+      ? 'A rolagem já foi feita; aguarde o desfecho para enviar outra ação.'
+      : 'Aguarde a resposta para enviar outra ação.'
     : hasKey
       ? 'Enter envia · Shift+Enter quebra linha'
       : 'Sua ação fica guardada enquanto você configura a chave.';
@@ -86,6 +96,14 @@ export function ComposerDock({
               {showMasterLabel && <IconSparkles aria-hidden="true" />}
               {label}
             </span>
+            {modoEconomico && (
+              <span
+                className="mode-badge"
+                title="Ações com teste usam 1 requisição e o desfecho não é narrado pela IA."
+              >
+                Modo econômico
+              </span>
+            )}
           </div>
           {isLoading ? (
             <SuggestionSkeletons />

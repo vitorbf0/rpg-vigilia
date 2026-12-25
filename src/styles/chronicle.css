@@ -376,19 +376,34 @@
   text-wrap: pretty;
 }
 
-/* Teste proposto pelo Mestre */
-.check-card {
+/* Cartão de rolagem e resultado (resolvido pelo Ruleset) */
+.roll-card {
   display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  max-width: 560px;
-  padding: 13px 14px;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 620px;
+  padding: 13px 15px 14px;
   border: 1px solid var(--tone-line);
-  border-radius: 12px;
-  background: linear-gradient(120deg, var(--tone-soft), rgba(12, 19, 32, 0.72) 60%);
+  border-radius: 13px;
+  background: linear-gradient(125deg, var(--tone-soft), rgba(12, 19, 32, 0.78) 62%);
+  animation: roll-card-in 0.32s var(--ease-out) both;
 }
 
-.check-icon {
+.roll-card.is-success {
+  border-color: rgba(127, 184, 161, 0.38);
+}
+
+.roll-card.is-failure {
+  border-color: rgba(223, 124, 100, 0.36);
+}
+
+.roll-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.roll-die {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -400,15 +415,19 @@
   background: rgba(7, 11, 20, 0.5);
   color: var(--tone-text);
   font-size: 25px;
+  animation: die-settle 0.5s var(--ease-out) both;
 }
 
-.check-body {
-  display: flex;
-  flex-direction: column;
+.roll-card.is-pending-outcome .roll-die {
+  animation: die-tumble 1.1s ease-in-out infinite;
+}
+
+.roll-heading {
+  flex: 1 1 auto;
   min-width: 0;
 }
 
-.check-kicker {
+.roll-kicker {
   margin: 1px 0 3px;
   color: var(--tone-text);
   font-size: 11.5px;
@@ -418,15 +437,15 @@
   text-transform: uppercase;
 }
 
-.check-title {
+.roll-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin: 0 0 6px;
+  gap: 7px 8px;
+  margin: 0;
 }
 
-.check-skill {
+.roll-skill {
   color: var(--parchment-50);
   font-family: var(--font-display);
   font-size: 23px;
@@ -434,11 +453,182 @@
   line-height: 1.05;
 }
 
-.check-note {
-  margin: 0;
-  color: var(--mist-400);
+.roll-cd {
+  color: var(--mist-300);
   font-size: 12.5px;
-  line-height: 1.45;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.roll-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.roll-verdict svg {
+  font-size: 14px;
+}
+
+.roll-verdict.is-success {
+  border-color: rgba(127, 184, 161, 0.4);
+  background: rgba(127, 184, 161, 0.14);
+  color: var(--sage-300);
+}
+
+.roll-verdict.is-failure {
+  border-color: rgba(223, 124, 100, 0.4);
+  background: rgba(223, 124, 100, 0.14);
+  color: var(--ember-300);
+}
+
+.roll-math {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(7, 11, 20, 0.34);
+}
+
+.roll-fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.roll-fact dt {
+  color: var(--mist-500);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+.roll-fact dd {
+  margin: 0;
+  color: var(--parchment-100);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.roll-fact .roll-total {
+  color: var(--brass-200);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.roll-critical {
+  display: inline-flex;
+  width: fit-content;
+  margin: 0;
+  padding: 3px 9px;
+  border: 1px solid rgba(209, 169, 97, 0.4);
+  border-radius: 999px;
+  background: rgba(209, 169, 97, 0.14);
+  color: var(--brass-200);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.roll-summary {
+  margin: 0;
+  color: var(--mist-300);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.roll-mode-note {
+  margin: 0;
+  color: var(--brass-300);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.42;
+}
+
+.roll-pending {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--mist-300);
+  font-size: 12.5px;
+  font-style: italic;
+  line-height: 1.4;
+}
+
+.roll-pending-dots {
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.roll-pending-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--brass-300);
+  animation: dot-bounce 1.15s ease-in-out infinite;
+}
+
+.roll-pending-dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.roll-pending-dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes roll-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes die-settle {
+  0% {
+    transform: rotate(-18deg) scale(0.92);
+  }
+  55% {
+    transform: rotate(8deg) scale(1.04);
+  }
+  100% {
+    transform: rotate(0) scale(1);
+  }
+}
+
+@keyframes die-tumble {
+  0%,
+  100% {
+    opacity: 0.82;
+    transform: rotate(-7deg);
+  }
+  50% {
+    opacity: 1;
+    transform: rotate(7deg);
+  }
 }
 
 .master-meta {
@@ -475,6 +665,24 @@
 .meta-repaired {
   color: var(--brass-300);
   font-weight: 600;
+}
+
+.meta-economy {
+  color: var(--brass-300);
+  font-weight: 600;
+}
+
+/* Avisos do turno em erro */
+.error-roll-note {
+  margin: 0 0 5px;
+  color: var(--brass-200);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.error-superseded {
+  margin-top: 8px;
 }
 
 /* Estado de carregamento do Mestre */
@@ -656,7 +864,24 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   min-height: 18px;
+}
+
+.mode-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border: 1px solid rgba(209, 169, 97, 0.35);
+  border-radius: 999px;
+  background: rgba(209, 169, 97, 0.12);
+  color: var(--brass-200);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
 }
 
 .suggestions-label {
@@ -982,19 +1207,32 @@
     line-height: 1.58;
   }
 
-  .check-card {
-    gap: 10px;
+  .roll-card {
     padding: 12px;
   }
 
-  .check-icon {
+  .roll-head {
+    flex-wrap: wrap;
+    gap: 9px;
+  }
+
+  .roll-die {
     width: 34px;
     height: 34px;
     font-size: 22px;
   }
 
-  .check-skill {
+  .roll-skill {
     font-size: 21px;
+  }
+
+  .roll-verdict {
+    margin-left: 43px;
+  }
+
+  .roll-math {
+    gap: 6px 14px;
+    padding: 8px 10px;
   }
 
   .master-meta {
@@ -1045,5 +1283,13 @@
   .send-button {
     width: 42px;
     height: 42px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .roll-card,
+  .roll-die,
+  .roll-pending-dots i {
+    animation: none !important;
   }
 }

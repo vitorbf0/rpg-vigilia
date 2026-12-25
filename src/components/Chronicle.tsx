@@ -1,16 +1,17 @@
 import type { RefObject } from 'react';
 import type { AIErrorCode } from '../ai/errors';
-import { DIFICULDADE_LABEL, type DmTest } from '../ai/schema';
-import type { ChronicleTurn, TurnErrorInfo } from '../app/types';
+import type { ChronicleTurn, TurnErrorInfo, TurnMeta } from '../app/types';
 import { placeholderAdventure, placeholderWorld } from '../content/placeholderWorld';
 import { formatLatency, skillTone } from '../lib/format';
 import { BrandMark } from './BrandMark';
-import { IconAlert, IconBook, IconD20, IconKey, IconRetry, IconShieldCheck } from './Icons';
+import { IconAlert, IconBook, IconKey, IconRetry, IconShieldCheck } from './Icons';
+import { RollCard } from './RollCard';
 
 interface ChronicleProps {
   turns: ChronicleTurn[];
   hasConfig: boolean;
   busy: boolean;
+  latestTurnId: string | null;
   onOpenSettings: () => void;
   onRetry: (turnId: string) => void;
   feedRef: RefObject<HTMLDivElement | null>;
@@ -29,6 +30,35 @@ function paragraphsOf(text: string): string[] {
     .split(/\n{2,}/)
     .map((part) => part.trim())
     .filter(Boolean);
+}
+
+function Prose({ text }: { text: string }) {
+  return (
+    <div className="master-prose">
+      {paragraphsOf(text).map((paragraph, index) => (
+        <p key={index}>{paragraph}</p>
+      ))}
+    </div>
+  );
+}
+
+function repairedLabel(meta: TurnMeta): string | null {
+  if (!meta.repaired) {
+    return null;
+  }
+  const leitura = meta.leitura.repaired;
+  const desfecho = Boolean(meta.desfecho?.repaired);
+  if (leitura && desfecho) {
+    return 'Formato corrigido nas duas etapas';
+  }
+  return desfecho ? 'Formato corrigido no desfecho' : 'Formato corrigido na leitura';
+}
+
+function routedModelsOf(meta: TurnMeta): string[] {
+  const models = [meta.leitura.routedModel, meta.desfecho?.routedModel].filter(
+    (model): model is string => Boolean(model),
+  );
+  return [...new Set(models)];
 }
 
 function SetupCard({ onOpenSettings }: { onOpenSettings: () => void }) {
@@ -79,47 +109,23 @@ function MasterThinking() {
   );
 }
 
-function CheckProposal({ test }: { test: DmTest }) {
-  const tone = skillTone(test.pericia);
-  const difficulty = DIFICULDADE_LABEL[test.dificuldade].toLowerCase();
-
-  return (
-    <aside
-      className="check-card"
-      data-tone={tone}
-      aria-label={`Teste proposto: ${test.pericia}, dificuldade ${difficulty}. A rolagem entra na Fase 1B.`}
-    >
-      <span className="check-icon" aria-hidden="true">
-        <IconD20 />
-      </span>
-      <div className="check-body">
-        <p className="check-kicker">Teste proposto</p>
-        <p className="check-title">
-          <span className="check-skill">{test.pericia}</span>
-          <span className={`tone-pill tone-${tone}`}>Dificuldade {difficulty}</span>
-        </p>
-        <p className="check-note">
-          A rolagem entra na Fase 1B. Nenhum dado foi rolado nem estado foi alterado.
-        </p>
-      </div>
-    </aside>
-  );
-}
-
 function TurnError({
   turnId,
   error,
   busy,
+  isLatest,
   onRetry,
   onOpenSettings,
 }: {
   turnId: string;
   error: TurnErrorInfo;
   busy: boolean;
+  isLatest: boolean;
   onRetry: (turnId: string) => void;
   onOpenSettings: () => void;
 }) {
-  const canRetry = !NON_RETRYABLE.has(error.code);
+  const canRetry = isLatest && !NON_RETRYABLE.has(error.code);
+  const rollHeld = error.etapa === 'desfecho';
 
   return (
     <div className="turn-error" role="alert">
@@ -128,6 +134,11 @@ function TurnError({
       </span>
       <div className="error-body">
         <p className="error-title">{error.message}</p>
+        <p className="error-roll-note">
+          {rollHeld
+            ? 'A rolagem já foi feita pelo Ruleset e foi mantida. Tentar novamente refaz apenas a narração do desfecho, sem rolar de novo.'
+            : 'Nada foi rolado nem alterado. Tentar novamente refaz a leitura da cena.'}
+        </p>
         {error.hint && <p className="error-hint">{error.hint}</p>}
         <div className="error-actions">
           {canRetry && (
@@ -145,6 +156,12 @@ function TurnError({
             Abrir configurações
           </button>
         </div>
+        {!isLatest && (
+          <p className="error-hint error-superseded">
+            Este não é mais o turno mais recente; só o último turno com erro pode ser tentado de novo.
+            {rollHeld ? ' O resultado mecânico deste turno continua valendo no histórico.' : ''}
+          </p>
+        )}
         <details className="error-details">
           <summary>Detalhes técnicos</summary>
           <p>
@@ -157,19 +174,50 @@ function TurnError({
   );
 }
 
+function TurnMetaLine({ meta, mode }: { meta: TurnMeta; mode: ChronicleTurn['mode'] }) {
+  const repaired = repairedLabel(meta);
+  const routedModels = routedModelsOf(meta);
+  const chamadas = meta.logicalCalls === 1 ? '1 chamada' : `${meta.logicalCalls} chamadas`;
+
+  return (
+    <div className="master-meta" aria-label="Metadados da resposta">
+      <span className="meta-validated">
+        <IconShieldCheck aria-hidden="true" />
+        JSON validado
+      </span>
+      <span className="meta-item">{meta.providerName}</span>
+      <span className="meta-item">{meta.model}</span>
+      {routedModels.map((model) => (
+        <span className="meta-item" key={model}>
+          via {model}
+        </span>
+      ))}
+      <span className="meta-item">{formatLatency(meta.latencyMs)}</span>
+      <span className="meta-item">{chamadas}</span>
+      {mode === 'economico' && <span className="meta-item meta-economy">Modo econômico</span>}
+      {repaired && <span className="meta-repaired">{repaired}</span>}
+    </div>
+  );
+}
+
 function TurnEntry({
   turn,
   busy,
+  isLatest,
   onRetry,
   onOpenSettings,
 }: {
   turn: ChronicleTurn;
   busy: boolean;
+  isLatest: boolean;
   onRetry: (turnId: string) => void;
   onOpenSettings: () => void;
 }) {
   const tagLabel = turn.tag ?? 'Ação livre';
   const tagTone = skillTone(tagLabel);
+  const hasDecision = Boolean(turn.decision);
+  const pendingOutcome = turn.phase === 'pendente-desfecho';
+  const showError = turn.phase === 'erro' && Boolean(turn.error);
 
   return (
     <article className="turn" aria-label="Seu turno na mesa">
@@ -186,41 +234,33 @@ function TurnEntry({
         <p className="player-action">{turn.action}</p>
       </div>
 
-      {turn.status === 'pending' && <MasterThinking />}
+      {turn.phase === 'pendente-leitura' && !hasDecision && <MasterThinking />}
 
-      {turn.status === 'complete' && turn.response && turn.meta && (
+      {hasDecision && turn.decision && (
         <div className="master-reply">
           <div className="master-speaker">
             <BrandMark size={21} className="master-speaker-mark" />
             <span>Mestre</span>
           </div>
-          <div className="master-prose">
-            {paragraphsOf(turn.response.narracao).map((paragraph, index) => (
-              <p key={index}>{paragraph}</p>
-            ))}
-          </div>
-          {turn.response.teste_proposto && <CheckProposal test={turn.response.teste_proposto} />}
-          <div className="master-meta" aria-label="Metadados da resposta">
-            <span className="meta-validated">
-              <IconShieldCheck aria-hidden="true" />
-              JSON validado
-            </span>
-            <span className="meta-item">{turn.meta.providerName}</span>
-            <span className="meta-item">{turn.meta.model}</span>
-            {turn.meta.routedModel && (
-              <span className="meta-item">via {turn.meta.routedModel}</span>
-            )}
-            <span className="meta-item">{formatLatency(turn.meta.latencyMs)}</span>
-            {turn.meta.repaired && <span className="meta-repaired">Formato corrigido</span>}
-          </div>
+
+          <Prose text={turn.decision.narracao} />
+
+          {turn.resolution && (
+            <RollCard resolution={turn.resolution} mode={turn.mode} pendingOutcome={pendingOutcome} />
+          )}
+
+          {turn.outcome && <Prose text={turn.outcome.narracao} />}
+
+          {turn.phase === 'completa' && turn.meta && <TurnMetaLine meta={turn.meta} mode={turn.mode} />}
         </div>
       )}
 
-      {turn.status === 'error' && turn.error && (
+      {showError && turn.error && (
         <TurnError
           turnId={turn.id}
           error={turn.error}
           busy={busy}
+          isLatest={isLatest}
           onRetry={onRetry}
           onOpenSettings={onOpenSettings}
         />
@@ -229,8 +269,17 @@ function TurnEntry({
   );
 }
 
-export function Chronicle({ turns, hasConfig, busy, onOpenSettings, onRetry, feedRef }: ChronicleProps) {
-  const scene = placeholderWorld.locais.find((location) => location.id === 'taberna-corvo-torto') ?? placeholderWorld.locais[0];
+export function Chronicle({
+  turns,
+  hasConfig,
+  busy,
+  latestTurnId,
+  onOpenSettings,
+  onRetry,
+  feedRef,
+}: ChronicleProps) {
+  const scene =
+    placeholderWorld.locais.find((location) => location.id === 'taberna-corvo-torto') ?? placeholderWorld.locais[0];
 
   return (
     <div className="chronicle-feed" ref={feedRef} tabIndex={0} aria-label="Crônica da mesa de prova">
@@ -266,6 +315,7 @@ export function Chronicle({ turns, hasConfig, busy, onOpenSettings, onRetry, fee
             key={turn.id}
             turn={turn}
             busy={busy}
+            isLatest={turn.id === latestTurnId}
             onRetry={onRetry}
             onOpenSettings={onOpenSettings}
           />

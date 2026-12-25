@@ -22,6 +22,7 @@ export const expansionFixture = {
         descricao:
           'Uma galeria inundada sob a mina, onde ferramentas antigas aparecem arrumadas em círculo todas as manhãs.',
         conexoes: ['mina-selada'],
+        npcsPresentes: [],
       },
     ],
     npcs: [

@@ -8,11 +8,17 @@ import { SettingsPanel } from './SettingsPanel';
 
 const DEV_GEMINI_KEY = 'chave-dev-gemini-de-teste';
 
-function renderPanel(current: LoadedAISettings | null, onSave = vi.fn()) {
+function renderPanel(
+  current: LoadedAISettings | null,
+  onSave = vi.fn(),
+  options: { modoEconomico?: boolean; onModoEconomicoChange?: (ativo: boolean) => void } = {},
+) {
   render(
     <SettingsPanel
       current={current}
       hasPendingAction={false}
+      modoEconomico={options.modoEconomico ?? false}
+      onModoEconomicoChange={options.onModoEconomicoChange ?? vi.fn()}
       onClose={vi.fn()}
       onSave={onSave}
       onRemove={vi.fn()}
@@ -24,6 +30,37 @@ function renderPanel(current: LoadedAISettings | null, onSave = vi.fn()) {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+});
+
+describe('SettingsPanel — modo econômico', () => {
+  it('mostra o toggle desligado por padrão com explicação de 1 requisição em vez de 2', () => {
+    vi.stubGlobal('__VIGILIA_DEV_KEYS__', null);
+    renderPanel(null);
+
+    const toggle = screen.getByRole('checkbox', { name: /modo econômico/i });
+    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(/1 requisição.*em vez de 2/);
+    expect(screen.getByText(/o Ruleset resolve o teste e a IA não narra um desfecho separado/)).toBeInTheDocument();
+  });
+
+  it('reflete o estado ativo e avisa a mudança ao marcar ou desmarcar', async () => {
+    vi.stubGlobal('__VIGILIA_DEV_KEYS__', null);
+    const onModoEconomicoChange = vi.fn();
+    renderPanel(null, vi.fn(), { modoEconomico: true, onModoEconomicoChange });
+    const user = userEvent.setup();
+
+    const toggle = screen.getByRole('checkbox', { name: /modo econômico/i });
+    expect(toggle).toBeChecked();
+
+    await user.click(toggle);
+    expect(onModoEconomicoChange).toHaveBeenCalledWith(false);
+
+    cleanup();
+    renderPanel(null, vi.fn(), { modoEconomico: false, onModoEconomicoChange });
+    const offToggle = screen.getByRole('checkbox', { name: /modo econômico/i });
+    await user.click(offToggle);
+    expect(onModoEconomicoChange).toHaveBeenCalledWith(true);
+  });
 });
 
 describe('SettingsPanel — chaves de desenvolvimento', () => {

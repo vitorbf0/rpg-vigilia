@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from './App';
 import { AI_STORAGE_KEYS } from './ai/keyStore';
 import type { AIConfig } from './ai/types';
+import { PREFS_STORAGE_KEY } from './app/prefs';
 
 const GEMINI_CONFIG: AIConfig = {
   provider: 'gemini',
@@ -13,7 +14,7 @@ const GEMINI_CONFIG: AIConfig = {
   model: 'gemini-3.8-flash',
 };
 
-const VALID_DM = {
+const VALID_DECISION = {
   narracao:
     'Odila continua secando o copo, mas os dedos dela param por um instante. Quando finalmente ergue os olhos, há mais cansaço do que surpresa.\n\nEla não responde de imediato.',
   teste_proposto: { pericia: 'Persuasão', dificuldade: 'media' },
@@ -24,6 +25,29 @@ const VALID_DM = {
   ],
 };
 
+const VALID_DECISION_NO_TEST = {
+  narracao:
+    'Você deixa a moeda de prata no balcão. Odila olha para ela sem tocá-la por um longo instante, e o salão parece prender a respiração.',
+  teste_proposto: null,
+  sugestoes: [
+    { rotulo: 'Percepção', acao: 'Observo a reação dos outros clientes.' },
+    { rotulo: 'Sem teste', acao: 'Pergunto o preço da passagem para o porto.' },
+    { rotulo: 'Persuasão', acao: 'Digo que a moeda é dela se ela responder uma pergunta.' },
+  ],
+};
+
+const VALID_OUTCOME = {
+  narracao:
+    'Odila solta o ar devagar e pousa o copo sobre o balcão. "Não é o prefeito quem paga", ela diz baixo. "É quem compra o silêncio de quem ainda tem medo de falar."',
+  sugestoes: [
+    { rotulo: 'Percepção', acao: 'Procuro o rosto de quem pagou entre os clientes.' },
+    { rotulo: 'Sem teste', acao: 'Agradeço e guardo o nome que ela não disse.' },
+    { rotulo: 'Intimidação', acao: 'Insisto para ouvir o nome de quem paga.' },
+  ],
+};
+
+type EtapaPedido = 'leitura' | 'desfecho' | 'conexao' | 'outra';
+
 function geminiHttpResponse(payload: unknown, status = 200): Response {
   return new Response(
     JSON.stringify({
@@ -33,22 +57,43 @@ function geminiHttpResponse(payload: unknown, status = 200): Response {
   );
 }
 
+function geminiErrorResponse(payload: unknown, status: number): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
 function geminiConnectionResponse(): Response {
-  return new Response(
-    JSON.stringify({
-      candidates: [
-        {
-          finishReason: 'STOP',
-          content: { parts: [{ text: JSON.stringify({ ok: true, mensagem: 'O Mestre está pronto.' }) }] },
-        },
-      ],
-    }),
-    { status: 200, headers: { 'Content-Type': 'application/json' } },
-  );
+  return geminiHttpResponse({ ok: true, mensagem: 'O Mestre está pronto.' });
 }
 
 function bodyOf(init: RequestInit | undefined): Record<string, unknown> {
   return JSON.parse(String(init?.body)) as Record<string, unknown>;
+}
+
+function promptDe(init: RequestInit | undefined): string {
+  const body = bodyOf(init);
+  return (body.contents as Array<{ parts: Array<{ text: string }> }>)[0]?.parts[0]?.text ?? '';
+}
+
+function sistemaDe(init: RequestInit | undefined): string {
+  const body = bodyOf(init);
+  return (body.systemInstruction as { parts: Array<{ text: string }> } | undefined)?.parts[0]?.text ?? '';
+}
+
+function etapaDoPedido(init: RequestInit | undefined): EtapaPedido {
+  const system = sistemaDe(init);
+  if (system.includes('verificador de conexão')) {
+    return 'conexao';
+  }
+  if (system.includes('segunda etapa (desfecho)')) {
+    return 'desfecho';
+  }
+  if (system.includes('primeira etapa (leitura)')) {
+    return 'leitura';
+  }
+  return 'outra';
 }
 
 function stubFetch(implementation: (url: string, init?: RequestInit) => Promise<Response>) {
@@ -57,12 +102,58 @@ function stubFetch(implementation: (url: string, init?: RequestInit) => Promise<
   return mock;
 }
 
+function stubGemini(
+  handler: (etapa: EtapaPedido, init: RequestInit | undefined, chamada: number) => Response | Promise<Response>,
+) {
+  let chamada = 0;
+  return stubFetch(async (_url, init) => {
+    chamada += 1;
+    return handler(etapaDoPedido(init), init, chamada);
+  });
+}
+
+/** Fixa os valores de `crypto.getRandomValues` para rolagens determinísticas (valor 2 → d20 3). */
+function fixarDados(...valores: number[]) {
+  let indice = 0;
+  return vi.spyOn(window.crypto, 'getRandomValues').mockImplementation(((array: Uint32Array) => {
+    const valor = valores[Math.min(indice, valores.length - 1)] ?? 0;
+    indice += 1;
+    array[0] = valor;
+    return array;
+  }) as typeof window.crypto.getRandomValues);
+}
+
 function seedSession(config: AIConfig = GEMINI_CONFIG) {
   window.sessionStorage.setItem(AI_STORAGE_KEYS.session, JSON.stringify(config));
 }
 
 async function createViajante(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Usar Viajante (Batedor)' }));
+}
+
+async function enviarAcao(user: ReturnType<typeof userEvent.setup>, texto: string) {
+  await user.type(screen.getByLabelText('Sua ação'), texto);
+  await user.click(screen.getByRole('button', { name: 'Enviar ação ao Mestre' }));
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function cartoesDeRolagem(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.roll-card'));
+}
+
+function turnos(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.turn'));
+}
+
+function regiaoLive(): HTMLElement {
+  return document.querySelector<HTMLElement>('.sr-only[role="status"]') as HTMLElement;
 }
 
 beforeEach(() => {
@@ -86,13 +177,17 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe('App — Mesa de prova', () => {
-  it('sem chave, clicar numa sugestão abre as configurações e salvar envia a ação automaticamente', async () => {
+  it('sem chave, clicar numa sugestão abre as configurações; salvar envia a ação, o Ruleset rola e o Mestre narra o desfecho', async () => {
     const user = userEvent.setup();
-    const fetchMock = stubFetch(async () => geminiHttpResponse(VALID_DM));
+    const rolagem = fixarDados(2); // d20 3 com modificador -1 → total 2, falha contra CD 13
+    const fetchMock = stubGemini((etapa) =>
+      geminiHttpResponse(etapa === 'desfecho' ? VALID_OUTCOME : VALID_DECISION),
+    );
 
     render(<App />);
     await createViajante(user);
@@ -115,76 +210,104 @@ describe('App — Mesa de prova', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    await waitFor(() => {
-      expect(document.querySelector('.master-prose')?.textContent).toContain(
-        'Odila continua secando o copo, mas os dedos dela param por um instante.',
-      );
-    });
+    expect(await screen.findByText(/Odila continua secando o copo/)).toBeInTheDocument();
+    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toContain('/models/gemini-3.8-flash:generateContent');
     expect(String(url)).not.toContain(GEMINI_CONFIG.apiKey);
     expect(new Headers(init?.headers).get('x-goog-api-key')).toBe(GEMINI_CONFIG.apiKey);
     const body = bodyOf(init);
-    const userPrompt = (
-      body.contents as Array<{ parts: Array<{ text: string }> }>
-    )[0]?.parts[0]?.text;
+    const userPrompt = promptDe(init);
     expect(userPrompt).toContain('Pergunto a Odila, sem pressa, quem está pagando');
     expect(userPrompt).toContain('Taberna do Corvo Torto');
+    expect(userPrompt).toContain('Odila Varga');
     expect((body.generationConfig as Record<string, unknown>).responseMimeType).toBe('application/json');
+
+    // Etapa 2: recebe a narração da leitura e o resultado mecânico exato do Ruleset.
+    const [, initDesfecho] = fetchMock.mock.calls[1] ?? [];
+    expect(etapaDoPedido(initDesfecho)).toBe('desfecho');
+    const promptDesfecho = promptDe(initDesfecho);
+    expect(promptDesfecho).toContain('# Narração da leitura');
+    expect(promptDesfecho).toContain('Odila continua secando o copo');
+    expect(promptDesfecho).toContain('# Resultado mecânico (já decidido pelo Ruleset');
+    expect(promptDesfecho).toContain('d20 3');
+    expect(promptDesfecho).toContain('total 2 — Falha');
+    expect(rolagem).toHaveBeenCalledTimes(1);
+
+    const cartoes = cartoesDeRolagem();
+    expect(cartoes).toHaveLength(1);
+    const cartao = cartoes[0] as HTMLElement;
+    expect(within(cartao).getByText('Resultado do teste')).toBeInTheDocument();
+    expect(within(cartao).getByText('Persuasão')).toBeInTheDocument();
+    expect(within(cartao).getByText('Dificuldade média')).toBeInTheDocument();
+    expect(within(cartao).getByText('CD 13')).toBeInTheDocument();
+    expect(within(cartao).getByText('d20 3')).toBeInTheDocument();
+    expect(within(cartao).getByText('−1')).toBeInTheDocument();
+    expect(within(cartao).getByText('Falha')).toBeInTheDocument();
+    expect(within(cartao).getByText(/total 2 — Falha\./)).toBeInTheDocument();
 
     expect(screen.getByText('JSON validado')).toBeInTheDocument();
     expect(screen.getByText('Google Gemini')).toBeInTheDocument();
-    expect(screen.getByText('Dificuldade média')).toBeInTheDocument();
-    expect(screen.getByText(/A rolagem entra na Fase 1/)).toBeInTheDocument();
+    expect(screen.getByText('2 chamadas')).toBeInTheDocument();
     expect(screen.getByText('Sugestões do Mestre')).toBeInTheDocument();
-    expect(screen.getByText('Reparo no pano que ela usa para secar as mãos.')).toBeInTheDocument();
+    expect(screen.getByText('Procuro o rosto de quem pagou entre os clientes.')).toBeInTheDocument();
     expect(screen.getByText('Persuasão', { selector: '.tag' })).toBeInTheDocument();
+    expect(screen.queryByText(/A rolagem entra na Fase 1/)).not.toBeInTheDocument();
     expect(screen.queryByText('A mesa está pronta. Falta a sua chave.')).not.toBeInTheDocument();
+
+    // aria-live anuncia o turno concluído sem repetir o texto visível da narração.
+    const live = regiaoLive();
+    expect(live).toHaveTextContent('Desfecho narrado pelo Mestre.');
+    expect(live.textContent ?? '').not.toContain('Odila continua secando o copo');
+    expect(live.textContent ?? '').not.toContain('Odila solta o ar devagar');
 
     // Privacidade: por padrão a chave fica só em sessionStorage.
     expect(window.sessionStorage.getItem(AI_STORAGE_KEYS.session)).toContain(GEMINI_CONFIG.apiKey);
     expect(window.localStorage.getItem(AI_STORAGE_KEYS.local)).toBeNull();
   });
 
-  it('JSON fora do contrato dispara um reparo; se falhar de novo, mostra erro e permite tentar novamente', async () => {
+  it('JSON fora do contrato dispara um reparo; se falhar de novo, mostra erro sem rolar nada e permite tentar novamente', async () => {
     const user = userEvent.setup();
     seedSession();
-    let call = 0;
-    const fetchMock = stubFetch(async () => {
-      call += 1;
-      if (call <= 2) {
+    const rolagem = fixarDados(2);
+    const fetchMock = stubGemini((etapa, _init, chamada) => {
+      if (chamada <= 2) {
         return geminiHttpResponse({ narracao: 'curta demais' });
       }
-      return geminiHttpResponse(VALID_DM);
+      return geminiHttpResponse(etapa === 'desfecho' ? VALID_OUTCOME : VALID_DECISION);
     });
 
     render(<App />);
     await createViajante(user);
-    const input = screen.getByLabelText('Sua ação');
-    await user.type(input, 'Pergunto sobre o sino.');
-    await user.click(screen.getByRole('button', { name: 'Enviar ação ao Mestre' }));
+    await enviarAcao(user, 'Pergunto sobre o sino.');
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('A resposta do Mestre não seguiu o formato esperado.');
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     const repairBody = bodyOf(fetchMock.mock.calls[1]?.[1]);
-    const repairPrompt = (
-      repairBody.contents as Array<{ parts: Array<{ text: string }> }>
-    )[0]?.parts[0]?.text;
-    expect(repairPrompt).toContain('# Correção obrigatória de formato');
+    const repairPrompt = promptDe(fetchMock.mock.calls[1]?.[1]);
+    expect(repairBody.systemInstruction).toBeDefined();
+    expect(repairPrompt).toContain('# Correção obrigatória de formato — etapa de leitura');
     expect(repairPrompt).toContain('curta demais');
 
     expect(within(alert).getByText('invalid_response')).toBeInTheDocument();
+    expect(within(alert).getByText(/Nada foi rolado nem alterado/)).toBeInTheDocument();
+    // Falha na leitura não rola dados nem cria cartão de resultado.
+    expect(rolagem).not.toHaveBeenCalled();
+    expect(cartoesDeRolagem()).toHaveLength(0);
 
     await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }));
 
-    await waitFor(() => {
-      expect(document.querySelector('.master-prose')?.textContent).toContain('Odila continua secando o copo');
-    });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(await screen.findByText(/Odila continua secando o copo/)).toBeInTheDocument();
+    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(etapaDoPedido(fetchMock.mock.calls[2]?.[1])).toBe('leitura');
+    expect(etapaDoPedido(fetchMock.mock.calls[3]?.[1])).toBe('desfecho');
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(cartoesDeRolagem()).toHaveLength(1);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByText('JSON validado')).toBeInTheDocument();
   });
@@ -365,5 +488,266 @@ describe('App — Mesa de prova', () => {
     expect(within(sheet).getByText('Intimidação').closest('li')?.querySelector('.skill-dot')).toHaveClass(
       'is-trained',
     );
+  });
+});
+
+describe('App — turno completo (Fase 1B)', () => {
+  it('turno sem teste faz uma única chamada, não rola dados e completa com a leitura', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(2);
+    const fetchMock = stubGemini(() => geminiHttpResponse(VALID_DECISION_NO_TEST));
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Deixo uma moeda de prata no balcão.');
+
+    expect(await screen.findByText(/Você deixa a moeda de prata no balcão/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(etapaDoPedido(fetchMock.mock.calls[0]?.[1])).toBe('leitura');
+    expect(rolagem).not.toHaveBeenCalled();
+    expect(cartoesDeRolagem()).toHaveLength(0);
+    expect(screen.queryByText('Resultado do teste')).not.toBeInTheDocument();
+    expect(screen.getByText('1 chamada')).toBeInTheDocument();
+    expect(screen.getByText('JSON validado')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Observo a reação dos outros clientes/ })).toBeInTheDocument();
+    expect(regiaoLive()).toHaveTextContent('Resposta do Mestre recebida.');
+  });
+
+  it('enquanto o desfecho carrega, a leitura e o cartão ficam visíveis com o estado de narração', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(18); // d20 19 com modificador -1 → total 18, sucesso contra CD 13
+    const pendente = deferred<Response>();
+    const fetchMock = stubGemini((etapa) => {
+      if (etapa === 'desfecho') {
+        return pendente.promise;
+      }
+      return geminiHttpResponse(VALID_DECISION);
+    });
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+
+    expect(await screen.findByText(/Odila continua secando o copo/)).toBeInTheDocument();
+    await waitFor(() => expect(cartoesDeRolagem()).toHaveLength(1));
+    const cartao = cartoesDeRolagem()[0] as HTMLElement;
+    expect(within(cartao).getByText('Sucesso')).toBeInTheDocument();
+    expect(within(cartao).getByText('d20 19')).toBeInTheDocument();
+    expect(within(cartao).getByText(/total 18 — Sucesso\./)).toBeInTheDocument();
+    expect(within(cartao).getByText('O Mestre está narrando o desfecho…')).toBeInTheDocument();
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // O compositor indica a etapa e bloqueia novo envio enquanto o desfecho não chega.
+    expect(screen.getByText('O Mestre está narrando o desfecho')).toBeInTheDocument();
+    expect(
+      screen.getByText('A rolagem já foi feita; aguarde o desfecho para enviar outra ação.'),
+    ).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Sua ação'), 'Aguardo');
+    expect(screen.getByRole('button', { name: 'Enviar ação ao Mestre' })).toBeDisabled();
+    expect(screen.queryByText(/Odila solta o ar devagar/)).not.toBeInTheDocument();
+
+    await act(async () => {
+      pendente.resolve(geminiHttpResponse(VALID_OUTCOME));
+    });
+
+    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    expect(screen.queryByText('O Mestre está narrando o desfecho…')).not.toBeInTheDocument();
+    expect(screen.queryByText(/narrando o desfecho/)).not.toBeInTheDocument();
+    expect(within(cartoesDeRolagem()[0] as HTMLElement).getByText('Sucesso')).toBeInTheDocument();
+    expect(screen.getByText('2 chamadas')).toBeInTheDocument();
+    expect(regiaoLive()).toHaveTextContent('Desfecho narrado pelo Mestre.');
+  });
+
+  it('falha no desfecho mantém a rolagem, cita o custo de 2 requisições e o retry refaz só o desfecho sem rolar de novo', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(2);
+    let falhou = false;
+    const fetchMock = stubGemini((etapa) => {
+      if (etapa === 'leitura') {
+        return geminiHttpResponse(VALID_DECISION);
+      }
+      if (!falhou) {
+        falhou = true;
+        return geminiErrorResponse(
+          { error: { code: 429, message: 'Resource exhausted', status: 'RESOURCE_EXHAUSTED' } },
+          429,
+        );
+      }
+      return geminiHttpResponse(VALID_OUTCOME);
+    });
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('O limite gratuito do Google Gemini foi atingido.');
+    const hint = alert.querySelector('.error-hint')?.textContent ?? '';
+    expect(hint).toContain('2 requisições');
+    expect(hint).toContain('modo econômico');
+    expect(within(alert).getByText('rate_limit')).toBeInTheDocument();
+    expect(within(alert).getByText(/A rolagem já foi feita pelo Ruleset e foi mantida/)).toBeInTheDocument();
+    expect(within(alert).getByText(/sem rolar de novo/)).toBeInTheDocument();
+
+    // A rolagem e o cartão continuam visíveis; sugestões vêm da leitura.
+    expect(cartoesDeRolagem()).toHaveLength(1);
+    const cartaoAntes = cartoesDeRolagem()[0] as HTMLElement;
+    expect(within(cartaoAntes).getByText('d20 3')).toBeInTheDocument();
+    expect(within(cartaoAntes).getByText(/total 2 — Falha\./)).toBeInTheDocument();
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // O resultado mecânico já foi anunciado mesmo com a falha no desfecho.
+    expect(regiaoLive()).toHaveTextContent('Teste de Persuasão resolvido: total 2, falha.');
+    expect(screen.getByText('Reparo no pano que ela usa para secar as mãos.')).toBeInTheDocument();
+    expect(screen.queryByText(/Odila solta o ar devagar/)).not.toBeInTheDocument();
+
+    await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }));
+
+    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    // Retry refaz só o desfecho: 3 chamadas no total e nenhuma rolagem nova.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(etapaDoPedido(fetchMock.mock.calls[2]?.[1])).toBe('desfecho');
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    const cartaoDepois = cartoesDeRolagem()[0] as HTMLElement;
+    expect(within(cartaoDepois).getByText('d20 3')).toBeInTheDocument();
+    expect(within(cartaoDepois).getByText(/total 2 — Falha\./)).toBeInTheDocument();
+    expect(screen.getByText('2 chamadas')).toBeInTheDocument();
+    expect(regiaoLive()).toHaveTextContent('Desfecho narrado pelo Mestre.');
+
+    // O payload reenviado traz o mesmo resultado mecânico e a mesma leitura.
+    const promptRetry = promptDe(fetchMock.mock.calls[2]?.[1]);
+    expect(promptRetry).toContain('# Resultado mecânico (já decidido pelo Ruleset');
+    expect(promptRetry).toContain('d20 3');
+    expect(promptRetry).toContain('total 2 — Falha');
+    expect(promptRetry).toContain('# Narração da leitura');
+    expect(promptRetry).toContain('Odila continua secando o copo');
+  });
+
+  it('seguir com nova ação após erro no desfecho mantém o resultado mecânico no histórico e desabilita o retry antigo', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(2);
+    let falhou = false;
+    const fetchMock = stubGemini((etapa, init) => {
+      if (etapa === 'leitura') {
+        return geminiHttpResponse(
+          promptDe(init).includes('Dou as costas') ? VALID_DECISION_NO_TEST : VALID_DECISION,
+        );
+      }
+      if (!falhou) {
+        falhou = true;
+        return geminiErrorResponse(
+          { error: { code: 429, message: 'Resource exhausted', status: 'RESOURCE_EXHAUSTED' } },
+          429,
+        );
+      }
+      return geminiHttpResponse(VALID_OUTCOME);
+    });
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+    await screen.findByRole('alert');
+    expect(cartoesDeRolagem()).toHaveLength(1);
+
+    // Sem tentar de novo, o jogador segue com outra ação.
+    await enviarAcao(user, 'Dou as costas e saio sem esperar resposta.');
+
+    expect(await screen.findByText(/Você deixa a moeda de prata no balcão/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(turnos()).toHaveLength(2);
+
+    // O turno antigo permanece visível com o cartão e o aviso, mas sem botão de retry.
+    const alertAntigo = screen.getByRole('alert');
+    expect(alertAntigo).toBeInTheDocument();
+    expect(within(alertAntigo).queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+    expect(
+      within(alertAntigo).getByText(/O resultado mecânico deste turno continua valendo no histórico/),
+    ).toBeInTheDocument();
+    expect(cartoesDeRolagem()).toHaveLength(1);
+
+    // O novo turno recebe, no histórico, a linha mecânica do Ruleset sem desfecho narrado.
+    const promptNovo = promptDe(fetchMock.mock.calls[2]?.[1]);
+    expect(promptNovo).toContain('# Turnos recentes');
+    expect(promptNovo).toContain(
+      'Sistema: Teste de Persuasão (dificuldade média, CD 13): d20 3 −1 (modificador) = total 2 — Falha.',
+    );
+    expect(promptNovo).toContain('Ela não responde de imediato.');
+    expect(promptNovo).not.toContain('Odila solta o ar devagar');
+    expect(screen.getByRole('button', { name: /Observo a reação dos outros clientes/ })).toBeInTheDocument();
+  });
+
+  it('modo econômico persiste em vigilia.prefs.v1, vale só do próximo turno em diante e usa 1 chamada por teste', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(2);
+    const fetchMock = stubGemini((etapa) =>
+      geminiHttpResponse(etapa === 'desfecho' ? VALID_OUTCOME : VALID_DECISION),
+    );
+
+    render(<App />);
+    await createViajante(user);
+
+    // Turno 1 no modo normal (padrão): 2 chamadas e desfecho narrado.
+    await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('2 chamadas')).toBeInTheDocument();
+    expect(document.querySelector('.meta-economy')).toBeNull();
+    expect(document.querySelector('.mode-badge')).toBeNull();
+
+    // Liga o modo econômico nas configurações e fecha sem salvar chave.
+    await user.click(screen.getByRole('button', { name: /Configurações do Mestre de IA/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+    const toggle = within(dialog).getByRole('checkbox', { name: /Modo econômico/ });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    expect(toggle).toBeChecked();
+    await user.click(within(dialog).getByRole('button', { name: 'Fechar configurações' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(PREFS_STORAGE_KEY)).toBe('{"modoEconomico":true}');
+    expect(document.querySelector('.mode-badge')).toHaveTextContent('Modo econômico');
+
+    // Turno 2 no modo econômico: 1 chamada, rolagem do Ruleset e sugestões da leitura.
+    await enviarAcao(user, 'Deixo uma moeda de prata no balcão.');
+    await waitFor(() => expect(turnos()).toHaveLength(2));
+    await waitFor(() => expect(cartoesDeRolagem()).toHaveLength(2));
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(rolagem).toHaveBeenCalledTimes(2);
+    // Nenhum desfecho novo foi narrado: o texto de VALID_OUTCOME aparece só no turno 1.
+    expect(screen.getAllByText(/Odila solta o ar devagar/)).toHaveLength(1);
+
+    const [primeiro, segundo] = turnos() as [HTMLElement, HTMLElement];
+    // O turno anterior continua com os metadados e a fase congelados no modo normal.
+    expect(within(primeiro).getByText('2 chamadas')).toBeInTheDocument();
+    expect(primeiro.querySelector('.meta-economy')).toBeNull();
+    expect(primeiro.querySelector('.mode-badge')).toBeNull();
+
+    const cartaoEconomico = cartoesDeRolagem()[1] as HTMLElement;
+    expect(within(cartaoEconomico).getByText(/total 2 — Falha\./)).toBeInTheDocument();
+    expect(within(cartaoEconomico).getByText(/Modo econômico: o Ruleset resolveu o teste/)).toBeInTheDocument();
+    expect(within(segundo).getByText(/Dificuldade média/)).toBeInTheDocument();
+    expect(within(segundo).getByText('Modo econômico')).toBeInTheDocument();
+    expect(segundo.querySelector('.meta-economy')).not.toBeNull();
+    expect(within(segundo).getByText('1 chamada')).toBeInTheDocument();
+    expect(within(segundo).getByText('JSON validado')).toBeInTheDocument();
+    expect(regiaoLive()).toHaveTextContent('Teste de Persuasão resolvido: total 2, falha.');
+    // Sugestões do turno econômico vêm da leitura.
+    expect(
+      screen.getByRole('button', { name: /Digo que não saio daqui sem uma resposta/ }),
+    ).toBeInTheDocument();
+
+    // A preferência é local e não sensível; recarregar o app mantém o selo.
+    cleanup();
+    render(<App />);
+    await createViajante(user);
+    expect(document.querySelector('.mode-badge')).toHaveTextContent('Modo econômico');
   });
 });

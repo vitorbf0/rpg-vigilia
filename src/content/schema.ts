@@ -42,6 +42,8 @@ export const locationSchema = z.object({
   nome: z.string().min(2),
   descricao: z.string().min(20),
   conexoes: z.array(contentIdSchema).default([]),
+  /** NPCs realmente presentes neste local (aditivo na 1B; padrão vazio). */
+  npcsPresentes: z.array(contentIdSchema).default([]),
 });
 
 export const npcSchema = z.object({
@@ -170,6 +172,26 @@ export const worldPackSchema = z
             code: 'custom',
             path: ['classesBase', mundo.classesBase.indexOf(classe), 'mecanica', 'equipamentoInicial'],
             message: `Equipamento inicial ausente em itens: ${itemId}.`,
+          });
+        }
+      }
+    }
+
+    const npcIds = new Set(mundo.npcs.map((npc) => npc.id));
+    for (const local of mundo.locais) {
+      if (new Set(local.npcsPresentes).size !== local.npcsPresentes.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['locais', mundo.locais.indexOf(local), 'npcsPresentes'],
+          message: 'Um NPC não pode aparecer duplicado no mesmo local.',
+        });
+      }
+      for (const npcId of local.npcsPresentes) {
+        if (!npcIds.has(npcId)) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['locais', mundo.locais.indexOf(local), 'npcsPresentes'],
+            message: `NPC ausente no mundo: ${npcId}.`,
           });
         }
       }

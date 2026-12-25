@@ -22,7 +22,7 @@ describe('contratos de conteúdo', () => {
     expect(mundo.manifesto.id).toBe('vale-da-cinza');
     expect(mundo.manifesto.idioma).toBe('pt-BR');
     expect(mundo.manifesto.status).toBe('placeholder');
-    expect(mundo.manifesto.versao).toBe('0.2.1');
+    expect(mundo.manifesto.versao).toBe('0.2.2');
     expect(mundo.classesBase).toHaveLength(4);
     for (const classe of mundo.classesBase) {
       expect(classe.status).toBe('draft');
@@ -42,12 +42,17 @@ describe('contratos de conteúdo', () => {
     ]);
 
     const locationIds = new Set(mundo.locais.map((loc) => loc.id));
+    const npcIds = new Set(mundo.npcs.map((npc) => npc.id));
     for (const loc of mundo.locais) {
       for (const connection of loc.conexoes) {
         expect(locationIds.has(connection), `conexão ausente: ${connection}`).toBe(true);
       }
+      for (const npcId of loc.npcsPresentes) {
+        expect(npcIds.has(npcId), `NPC ausente em ${loc.id}: ${npcId}`).toBe(true);
+      }
       expect(connection_idsFor(loc.id)).toBeDefined();
     }
+    expect(mundo.locais.find((loc) => loc.id === 'taberna-corvo-torto')?.npcsPresentes).toEqual(['odila-varga']);
 
     const adventure = aventuras[0];
     expect(adventure).toBeDefined();
@@ -110,6 +115,33 @@ describe('contratos de conteúdo', () => {
     expect(contentIdSchema.safeParse('vale-da-cinza').success).toBe(true);
     expect(contentVersionSchema.safeParse('0.1').success).toBe(false);
     expect(contentVersionSchema.safeParse('0.1.0').success).toBe(true);
+  });
+
+  it('aplica npcsPresentes padrão vazio e rejeita NPC desconhecido no local', () => {
+    const base = placeholderWorldBundle.mundo;
+    const semCampo = {
+      ...placeholderWorldBundle,
+      mundo: {
+        ...base,
+        locais: base.locais.map((loc) => {
+          const { npcsPresentes: _ignored, ...rest } = loc;
+          return loc.id === 'taberna-corvo-torto' ? { ...rest, npcsPresentes: ['odila-varga'] } : rest;
+        }),
+      },
+    };
+    const desconhecido = {
+      ...placeholderWorldBundle,
+      mundo: {
+        ...base,
+        locais: base.locais.map((loc, index) =>
+          index === 0 ? { ...loc, npcsPresentes: ['npcs-fantasma'] } : loc,
+        ),
+      },
+    };
+
+    const parsed = worldBundleSchema.parse(semCampo);
+    expect(parsed.mundo.locais.find((loc) => loc.id === 'caminho-da-cinza')?.npcsPresentes).toEqual([]);
+    expect(worldBundleSchema.safeParse(desconhecido).success).toBe(false);
   });
 });
 

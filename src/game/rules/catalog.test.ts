@@ -5,6 +5,8 @@ import {
   PERICIAS,
   cdParaDificuldade,
   modificadorAtributo,
+  normalizarDificuldadeId,
+  normalizarPericiaId,
   proficienciaParaNivel,
 } from './catalog';
 
@@ -56,5 +58,21 @@ describe('catálogo d20 médio', () => {
   it('aplica a tabela de proficiência por nível', () => {
     expect([1, 4, 5, 8, 9, 12, 13, 20].map(proficienciaParaNivel)).toEqual([2, 2, 3, 3, 4, 4, 5, 5]);
     expect(() => proficienciaParaNivel(0)).toThrow();
+  });
+
+  it('normaliza perícias e dificuldades a partir de IDs ou rótulos pt-BR sem acento', () => {
+    expect(normalizarPericiaId('Persuasão')).toBe('persuasao');
+    expect(normalizarPericiaId('persuasao')).toBe('persuasao');
+    expect(normalizarPericiaId('  PERCEPCAO ')).toBe('percepcao');
+    expect(normalizarPericiaId('Intimidação')).toBe('intimidacao');
+    expect(normalizarPericiaId('Sobrevivência')).toBe('sobrevivencia');
+    expect(normalizarPericiaId('Religião')).toBeNull();
+    expect(normalizarPericiaId('')).toBeNull();
+
+    expect(normalizarDificuldadeId('Média')).toBe('media');
+    expect(normalizarDificuldadeId('media')).toBe('media');
+    expect(normalizarDificuldadeId('Muito difícil')).toBe('muito_dificil');
+    expect(normalizarDificuldadeId('muito-dificil')).toBe('muito_dificil');
+    expect(normalizarDificuldadeId('impossivel')).toBeNull();
   });
 });

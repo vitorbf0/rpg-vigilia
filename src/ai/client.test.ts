@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { requestDmTurn, testConnection } from './client';
+import { placeholderAdventure, placeholderWorldBundle } from '../content/placeholderWorld';
+import { fichaViajantePlaceholder } from '../game/__fixtures__/characterFixture';
+import { adjudicarTeste, type ResolucaoTeste } from '../game/adjudicacao';
+import { criarEstadoInicial } from '../game/campaign';
+import { selecionarContexto } from '../game/contexto';
+import { criarRulesetD20Medio } from '../game/rules/d20Medio';
+import { requestDmDecision, requestDmOutcome, testConnection } from './client';
 import { AIRequestError } from './errors';
 import type { AIConfig } from './types';
 
@@ -35,6 +41,54 @@ const VALID_DM = {
     { rotulo: 'Intimidação', acao: 'Digo que não saio daqui sem uma resposta.' },
   ],
 };
+
+const PARSED_DECISION = {
+  ...VALID_DM,
+  teste_proposto: { pericia: 'persuasao', dificuldade: 'media' },
+};
+
+const VALID_OUTCOME = {
+  narracao:
+    'Odila solta o pano devagar. O olhar dela pesa um pouco mais que antes, como se você tivesse acertado uma conta que ela preferia manter aberta.',
+  sugestoes: VALID_DM.sugestoes,
+};
+
+function contextoPadrao(action: string) {
+  const estado = criarEstadoInicial(
+    fichaViajantePlaceholder,
+    placeholderWorldBundle.mundo,
+    placeholderAdventure,
+  );
+  return selecionarContexto({
+    bundle: placeholderWorldBundle,
+    estado,
+    resumoEstado: 'Personagem: Viajante — Batedor nível 1; PV 21/21; Defesa 13.',
+    action,
+  });
+}
+
+function resolucaoPadrao(): ResolucaoTeste {
+  const estado = criarEstadoInicial(
+    fichaViajantePlaceholder,
+    placeholderWorldBundle.mundo,
+    placeholderAdventure,
+  );
+  const ruleset = criarRulesetD20Medio({ roll: () => 12 });
+  return adjudicarTeste(ruleset, { pericia: 'percepcao', dificuldade: 'media' }, estado).resolucao;
+}
+
+function runDecision(config: AIConfig, input: { action: string }) {
+  return requestDmDecision(config, { contexto: contextoPadrao(input.action), action: input.action });
+}
+
+function runOutcome(config: AIConfig, input: { action: string }) {
+  return requestDmOutcome(config, {
+    contexto: contextoPadrao(input.action),
+    action: input.action,
+    leitura: { narracao: VALID_DM.narracao },
+    resolucao: resolucaoPadrao(),
+  });
+}
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -80,11 +134,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('requestDmTurn — Gemini', () => {
+describe('requestDmDecision — Gemini', () => {
   it('chama a API com a chave no cabeçalho, exige JSON e valida o turno em pt-BR', async () => {
     const fetchMock = stubFetch(async () => jsonResponse(geminiPayload(JSON.stringify(VALID_DM))));
 
-    const result = await requestDmTurn(GEMINI_CONFIG, {
+    const result = await runDecision(GEMINI_CONFIG, {
       action: 'Pergunto a Odila quem paga para ninguém falar da mina.',
     });
 
@@ -102,12 +156,13 @@ describe('requestDmTurn — Gemini', () => {
     expect(generationConfig.responseMimeType).toBe('application/json');
     expect(body.systemInstruction).toBeDefined();
 
-    expect(result.data).toEqual(VALID_DM);
+    expect(result.data).toEqual(PARSED_DECISION);
     expect(result.meta).toMatchObject({
       provider: 'gemini',
       providerName: 'Google Gemini',
       model: 'gemini-3.8-flash',
       repaired: false,
+      logicalCalls: 1,
     });
     expect(JSON.stringify(result.meta)).not.toContain(GEMINI_CONFIG.apiKey);
   });
@@ -121,10 +176,11 @@ describe('requestDmTurn — Gemini', () => {
       );
     });
 
-    const result = await requestDmTurn(GEMINI_CONFIG, { action: 'Observo o salão com atenção.' });
+    const result = await runDecision(GEMINI_CONFIG, { action: 'Observo o salão com atenção.' });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(result.meta.repaired).toBe(true);
+    expect(result.meta.logicalCalls).toBe(2);
     expect(result.data.sugestoes).toHaveLength(3);
 
     const secondBody = parsedBody(fetchMock.mock.calls[1]?.[1]);
@@ -136,7 +192,7 @@ describe('requestDmTurn — Gemini', () => {
     stubFetch(async () => jsonResponse(geminiPayload('não é json')));
 
     await expect(
-      requestDmTurn(GEMINI_CONFIG, { action: 'Deixo uma moeda no balcão.' }),
+      runDecision(GEMINI_CONFIG, { action: 'Deixo uma moeda no balcão.' }),
     ).rejects.toMatchObject({
       name: 'AIRequestError',
       code: 'invalid_response',
@@ -149,7 +205,7 @@ describe('requestDmTurn — Gemini', () => {
     );
 
     await expect(
-      requestDmTurn(GEMINI_CONFIG, { action: 'Pergunto sobre o sino.' }),
+      runDecision(GEMINI_CONFIG, { action: 'Pergunto sobre o sino.' }),
     ).rejects.toMatchObject({
       code: 'rate_limit',
       status: 429,
@@ -158,7 +214,7 @@ describe('requestDmTurn — Gemini', () => {
     stubFetch(async () => jsonResponse({ error: { code: 401, message: 'API key not valid' } }, 401));
 
     await expect(
-      requestDmTurn(GEMINI_CONFIG, { action: 'Pergunto sobre o sino.' }),
+      runDecision(GEMINI_CONFIG, { action: 'Pergunto sobre o sino.' }),
     ).rejects.toMatchObject({
       code: 'invalid_key',
       status: 401,
@@ -171,7 +227,7 @@ describe('requestDmTurn — Gemini', () => {
     );
 
     await expect(
-      requestDmTurn(GEMINI_CONFIG, { action: 'Ação violenta demais.' }),
+      runDecision(GEMINI_CONFIG, { action: 'Ação violenta demais.' }),
     ).rejects.toMatchObject({
       code: 'content_blocked',
     });
@@ -179,13 +235,13 @@ describe('requestDmTurn — Gemini', () => {
   });
 });
 
-describe('requestDmTurn — OpenRouter', () => {
+describe('requestDmDecision — OpenRouter', () => {
   it('usa o endpoint OpenAI-compatible e devolve o turno validado', async () => {
     const fetchMock = stubFetch(async () =>
       jsonResponse(openRouterPayload(JSON.stringify(VALID_DM))),
     );
 
-    const result = await requestDmTurn(OPENROUTER_CONFIG, { action: 'Observo quem entra na taverna.' });
+    const result = await runDecision(OPENROUTER_CONFIG, { action: 'Observo quem entra na taverna.' });
 
     const [url, init] = fetchMock.mock.calls[0] ?? [];
     expect(String(url)).toBe('https://openrouter.ai/api/v1/chat/completions');
@@ -195,7 +251,7 @@ describe('requestDmTurn — OpenRouter', () => {
     const body = parsedBody(init);
     expect(body.model).toBe(OPENROUTER_CONFIG.model);
     expect(body.response_format).toEqual({ type: 'json_object' });
-    expect(result.data).toEqual(VALID_DM);
+    expect(result.data).toEqual(PARSED_DECISION);
     expect(result.meta.providerName).toBe('OpenRouter');
   });
 
@@ -204,7 +260,7 @@ describe('requestDmTurn — OpenRouter', () => {
       jsonResponse(openRouterPayload(JSON.stringify(VALID_DM))),
     );
 
-    await requestDmTurn(OPENROUTER_CONFIG, { action: 'Observo o salão com atenção.' });
+    await runDecision(OPENROUTER_CONFIG, { action: 'Observo o salão com atenção.' });
 
     const body = parsedBody(fetchMock.mock.calls[0]?.[1]);
     expect(body.max_tokens).toBe(4096);
@@ -223,7 +279,7 @@ describe('requestDmTurn — OpenRouter', () => {
       return jsonResponse(openRouterPayload(JSON.stringify(VALID_DM)));
     });
 
-    const result = await requestDmTurn(OPENROUTER_CONFIG, { action: 'Espero a resposta dela.' });
+    const result = await runDecision(OPENROUTER_CONFIG, { action: 'Espero a resposta dela.' });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect('response_format' in parsedBody(fetchMock.mock.calls[0]?.[1])).toBe(true);
@@ -247,7 +303,7 @@ describe('requestDmTurn — OpenRouter', () => {
       return jsonResponse(openRouterPayload(JSON.stringify(VALID_DM)));
     });
 
-    const result = await requestDmTurn(OPENROUTER_CONFIG, { action: 'Espero a resposta dela.' });
+    const result = await runDecision(OPENROUTER_CONFIG, { action: 'Espero a resposta dela.' });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(parsedBody(fetchMock.mock.calls[0]?.[1]).reasoning).toEqual({ max_tokens: 819 });
@@ -255,7 +311,7 @@ describe('requestDmTurn — OpenRouter', () => {
     expect('reasoning' in retryBody).toBe(false);
     expect(retryBody.response_format).toEqual({ type: 'json_object' });
     expect(retryBody.max_tokens).toBe(4096);
-    expect(result.data).toEqual(VALID_DM);
+    expect(result.data).toEqual(PARSED_DECISION);
   });
 
   it('explica quando o raciocínio consumiu todo o orçamento de resposta', async () => {
@@ -270,7 +326,7 @@ describe('requestDmTurn — OpenRouter', () => {
       }),
     );
 
-    const error = await requestDmTurn(OPENROUTER_ROUTER_CONFIG, {
+    const error = await runDecision(OPENROUTER_ROUTER_CONFIG, {
       action: 'Pergunto sobre o sino.',
     }).then(
       () => null,
@@ -296,13 +352,13 @@ describe('requestDmTurn — OpenRouter', () => {
       }),
     );
 
-    const result = await requestDmTurn(OPENROUTER_ROUTER_CONFIG, { action: 'Observo o salão.' });
+    const result = await runDecision(OPENROUTER_ROUTER_CONFIG, { action: 'Observo o salão.' });
 
     const body = parsedBody(fetchMock.mock.calls[0]?.[1]);
     expect(body.model).toBe('openrouter/free');
     expect(body.max_tokens).toBe(8192);
     expect(body.reasoning).toEqual({ effort: 'minimal' });
-    expect(result.data).toEqual(VALID_DM);
+    expect(result.data).toEqual(PARSED_DECISION);
     expect(result.meta.routedModel).toBe('liquid/lfm-3-1.7b:free');
   });
 
@@ -319,13 +375,13 @@ describe('requestDmTurn — OpenRouter', () => {
       });
     });
 
-    const result = await requestDmTurn(OPENROUTER_ROUTER_CONFIG, { action: 'Pergunto sobre o sino.' });
+    const result = await runDecision(OPENROUTER_ROUTER_CONFIG, { action: 'Pergunto sobre o sino.' });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const retryBody = parsedBody(fetchMock.mock.calls[1]?.[1]);
     expect(retryBody.max_tokens).toBe(8192);
     expect(retryBody.reasoning).toEqual({ effort: 'low' });
-    expect(result.data).toEqual(VALID_DM);
+    expect(result.data).toEqual(PARSED_DECISION);
   });
 
   it('desce a escada de raciocínio e só desiste após esgotar as tentativas internas', async () => {
@@ -341,7 +397,7 @@ describe('requestDmTurn — OpenRouter', () => {
       return jsonResponse(openRouterExhausted('liquid/lfm-3-1.7b:free'));
     });
 
-    const error = await requestDmTurn(OPENROUTER_ROUTER_CONFIG, {
+    const error = await runDecision(OPENROUTER_ROUTER_CONFIG, {
       action: 'Pergunto sobre o sino.',
     }).then(
       () => null,
@@ -370,13 +426,13 @@ describe('requestDmTurn — OpenRouter', () => {
       return jsonResponse(openRouterPayload(JSON.stringify(VALID_DM)));
     });
 
-    const result = await requestDmTurn(OPENROUTER_ROUTER_CONFIG, { action: 'Observo o salão.' });
+    const result = await runDecision(OPENROUTER_ROUTER_CONFIG, { action: 'Observo o salão.' });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const retryBody = parsedBody(fetchMock.mock.calls[1]?.[1]);
     expect(retryBody.max_tokens).toBe(4096);
     expect(retryBody.reasoning).toEqual({ effort: 'minimal' });
-    expect(result.data).toEqual(VALID_DM);
+    expect(result.data).toEqual(PARSED_DECISION);
   });
 
   it('amplia o orçamento com effort low na nova tentativa de modelo não roteador', async () => {
@@ -388,13 +444,13 @@ describe('requestDmTurn — OpenRouter', () => {
       return jsonResponse(openRouterPayload(JSON.stringify(VALID_DM)));
     });
 
-    const result = await requestDmTurn(OPENROUTER_CONFIG, { action: 'Pergunto sobre o sino.' });
+    const result = await runDecision(OPENROUTER_CONFIG, { action: 'Pergunto sobre o sino.' });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const retryBody = parsedBody(fetchMock.mock.calls[1]?.[1]);
     expect(retryBody.max_tokens).toBe(8192);
     expect(retryBody.reasoning).toEqual({ effort: 'low' });
-    expect(result.data).toEqual(VALID_DM);
+    expect(result.data).toEqual(PARSED_DECISION);
   });
 
   it('mantém a mensagem genérica quando não houve consumo de raciocínio', async () => {
@@ -406,7 +462,7 @@ describe('requestDmTurn — OpenRouter', () => {
     );
 
     await expect(
-      requestDmTurn(OPENROUTER_CONFIG, { action: 'Pergunto sobre o sino.' }),
+      runDecision(OPENROUTER_CONFIG, { action: 'Pergunto sobre o sino.' }),
     ).rejects.toMatchObject({
       code: 'empty_response',
       userMessage: 'O Mestre respondeu sem texto.',
@@ -431,7 +487,7 @@ describe('requestDmTurn — OpenRouter', () => {
       ),
     );
 
-    const error = await requestDmTurn(OPENROUTER_GEMMA_CONFIG, {
+    const error = await runDecision(OPENROUTER_GEMMA_CONFIG, {
       action: 'Pergunto sobre o sino.',
     }).then(
       () => null,
@@ -468,7 +524,7 @@ describe('requestDmTurn — OpenRouter', () => {
       ),
     );
 
-    const error = await requestDmTurn(OPENROUTER_CONFIG, {
+    const error = await runDecision(OPENROUTER_CONFIG, {
       action: 'Pergunto sobre o sino.',
     }).then(
       () => null,
@@ -498,7 +554,7 @@ describe('requestDmTurn — OpenRouter', () => {
     );
 
     await expect(
-      requestDmTurn(OPENROUTER_GEMMA_CONFIG, { action: 'Pergunto sobre o sino.' }),
+      runDecision(OPENROUTER_GEMMA_CONFIG, { action: 'Pergunto sobre o sino.' }),
     ).rejects.toMatchObject({
       code: 'rate_limit',
       userMessage: 'O provedor do modelo (Google AI Studio) está temporariamente limitado.',
@@ -511,10 +567,79 @@ describe('requestDmTurn — OpenRouter', () => {
     );
 
     await expect(
-      requestDmTurn(OPENROUTER_CONFIG, { action: 'Pergunto sobre o sino.' }),
+      runDecision(OPENROUTER_CONFIG, { action: 'Pergunto sobre o sino.' }),
     ).rejects.toMatchObject({
       code: 'model_not_found',
     });
+  });
+});
+
+describe('requestDmOutcome e etapas separadas', () => {
+  it('envia o resultado mecânico já decidido e valida desfecho sem campo de teste', async () => {
+    const fetchMock = stubFetch(async () => jsonResponse(geminiPayload(JSON.stringify(VALID_OUTCOME))));
+
+    const result = await runOutcome(GEMINI_CONFIG, { action: 'Observo o salão com atenção.' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.data).toEqual(VALID_OUTCOME);
+    expect(result.meta).toMatchObject({ repaired: false, logicalCalls: 1 });
+    const body = parsedBody(fetchMock.mock.calls[0]?.[1]);
+    const contents = body.contents as Array<{ parts: Array<{ text: string }> }>;
+    const userText = contents[0]?.parts[0]?.text ?? '';
+    expect(userText).toContain('Resultado mecânico');
+    expect(userText).toContain('d20 12');
+    expect(userText).toContain('total 16');
+    expect(userText).toContain('Sucesso');
+    expect(userText).toContain(VALID_DM.narracao);
+    expect(JSON.stringify(body.systemInstruction)).toContain('Não proponha teste');
+  });
+
+  it('faz no máximo um reparo de formato na etapa de desfecho', async () => {
+    const fetchMock = stubFetch(async () => {
+      const callIndex = fetchMock.mock.calls.length;
+      return jsonResponse(
+        geminiPayload(
+          JSON.stringify(callIndex === 1 ? { narracao: VALID_OUTCOME.narracao, sugestoes: [] } : VALID_OUTCOME),
+        ),
+      );
+    });
+
+    const result = await runOutcome(GEMINI_CONFIG, { action: 'Observo o salão com atenção.' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result.meta).toMatchObject({ repaired: true, logicalCalls: 2 });
+    const repairBody = parsedBody(fetchMock.mock.calls[1]?.[1]);
+    const contents = repairBody.contents as Array<{ parts: Array<{ text: string }> }>;
+    expect(contents[0]?.parts[0]?.text).toContain('etapa de desfecho');
+    expect(contents[0]?.parts[0]?.text).toContain('não inclua "teste_proposto"');
+  });
+
+  it('rejeita perícia fora do catálogo após o reparo único, sem aceitar texto livre', async () => {
+    const invalida = { ...VALID_DM, teste_proposto: { pericia: 'Religião', dificuldade: 'media' } };
+    const fetchMock = stubFetch(async () => jsonResponse(geminiPayload(JSON.stringify(invalida))));
+
+    const error = await runDecision(GEMINI_CONFIG, { action: 'Pergunto sobre o sino.' }).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(error).toBeInstanceOf(AIRequestError);
+    const aiError = error as AIRequestError;
+    expect(aiError.code).toBe('invalid_response');
+    expect(aiError.detail).toContain('Perícia inválida');
+    expect(aiError.detail).toContain('percepcao');
+  });
+
+  it('conta chamadas lógicas e latência por etapa sem expor a chave', async () => {
+    const fetchMock = stubFetch(async () => jsonResponse(openRouterPayload(JSON.stringify(VALID_OUTCOME))));
+
+    const result = await runOutcome(OPENROUTER_CONFIG, { action: 'Pergunto sobre o sino.' });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.meta.logicalCalls).toBe(1);
+    expect(result.meta.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(JSON.stringify(result.meta)).not.toContain(OPENROUTER_CONFIG.apiKey);
   });
 });
 
@@ -567,7 +692,7 @@ describe('testConnection e validação de configuração', () => {
     const fetchMock = stubFetch(async () => jsonResponse({}));
 
     await expect(
-      requestDmTurn({ ...GEMINI_CONFIG, apiKey: '   ' }, { action: 'Olho ao redor.' }),
+      runDecision({ ...GEMINI_CONFIG, apiKey: '   ' }, { action: 'Olho ao redor.' }),
     ).rejects.toBeInstanceOf(AIRequestError);
 
     expect(fetchMock).not.toHaveBeenCalled();
@@ -579,7 +704,7 @@ describe('testConnection e validação de configuração', () => {
     });
 
     await expect(
-      requestDmTurn(GEMINI_CONFIG, { action: 'Olho ao redor.' }),
+      runDecision(GEMINI_CONFIG, { action: 'Olho ao redor.' }),
     ).rejects.toMatchObject({
       code: 'network',
     });

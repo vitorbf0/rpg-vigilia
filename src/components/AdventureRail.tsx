@@ -9,12 +9,20 @@ interface AdventureRailProps {
   onClose: () => void;
   hasKey: boolean;
   jsonValidated: boolean;
+  hasResolvedTest: boolean;
 }
 
 const LOCKED_SCENES = new Set(['caminho-da-cinza', 'mina-selada']);
 const ACTIVE_SCENE_ID = 'taberna-corvo-torto';
 
-export function AdventureRail({ isCompact, isOpen, onClose, hasKey, jsonValidated }: AdventureRailProps) {
+export function AdventureRail({
+  isCompact,
+  isOpen,
+  onClose,
+  hasKey,
+  jsonValidated,
+  hasResolvedTest,
+}: AdventureRailProps) {
   const panelRef = useRef<HTMLElement>(null);
   const active = isCompact && isOpen;
   useDialogBehavior(active, panelRef, onClose);
@@ -95,8 +103,8 @@ export function AdventureRail({ isCompact, isOpen, onClose, hasKey, jsonValidate
 
         <section className="phase-card" aria-labelledby="phase-title">
           <div className="phase-card-head">
-            <span className="phase-tag">Fase 1A</span>
-            <h3 id="phase-title">Mesa jogável</h3>
+            <span className="phase-tag">Fase 1B</span>
+            <h3 id="phase-title">Turno completo</h3>
           </div>
           <p className="phase-lead">O que já funciona nesta página:</p>
           <ul className="phase-checks">
@@ -118,14 +126,20 @@ export function AdventureRail({ isCompact, isOpen, onClose, hasKey, jsonValidate
               </span>
               Resposta JSON validada
             </li>
+            <li data-done={hasResolvedTest ? 'true' : 'false'}>
+              <span className="phase-check" aria-hidden="true">
+                {hasResolvedTest ? <IconCheck /> : null}
+              </span>
+              Teste resolvido pelo Ruleset
+            </li>
           </ul>
           <p className="phase-next">
             <IconLock aria-hidden="true" />
-            <span>Rolagem no turno e saves ficam para as próximas subfases da Fase 1.</span>
+            <span>Saves e retomada ficam para a próxima subfase da Fase 1.</span>
           </p>
         </section>
 
-        <p className="rail-foot">Vigília 0.1.0 · Fase 1A — ficha viva em memória</p>
+        <p className="rail-foot">Vigília 0.1.0 · Fase 1B — adjudicação e turno completo</p>
       </div>
     </aside>
   );
