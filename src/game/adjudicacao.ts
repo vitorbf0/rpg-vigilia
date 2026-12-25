@@ -1,5 +1,5 @@
 import type { CampaignState } from './schema';
-import type { CheckRequest, CheckResult, EfeitoMecanico, Rng } from './rules/types';
+import type { CheckPreparation, CheckRequest, CheckResult, EfeitoMecanico, Rng } from './rules/types';
 import type { Ruleset } from './rules/d20Medio';
 import { DIFICULDADES, formatarModificador } from './rules/catalog';
 
@@ -46,6 +46,25 @@ export function resumirTeste(resultado: CheckResult): string {
         : '';
 
   return `Teste de ${resultado.periciaLabel} (dificuldade ${rotuloDificuldade(resultado)}, CD ${resultado.cd}): ${dadosTexto} ${formatarModificador(resultado.modificador)} (modificador)${proficienciaTexto} = total ${resultado.total} — ${desfecho}${critico}.`;
+}
+
+/**
+ * Deriva os dados exibidos antes da rolagem (perícia, CD, modificador, modo)
+ * sem rolar nem consumir RNG. A mesma fonte alimenta `resolverTeste`.
+ */
+export function prepararAdjudicacao(
+  ruleset: Ruleset,
+  pedido: CheckRequest,
+  estado: CampaignState,
+  opcoes: Pick<AdjudicacaoOpcoes, 'vantagens' | 'desvantagens'> = {},
+): CheckPreparation {
+  if (!estado.personagem) {
+    throw new Error('Não há personagem na campanha para preparar o teste.');
+  }
+  return ruleset.prepararTeste(pedido, estado.personagem, {
+    vantagens: opcoes.vantagens,
+    desvantagens: opcoes.desvantagens,
+  });
 }
 
 /**

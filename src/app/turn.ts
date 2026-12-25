@@ -124,8 +124,9 @@ function metaInicial(metaResultado: DmDecisionResult['meta'], leitura: MetaEtapa
 }
 
 /**
- * Etapa 1 — leitura + (se houver teste) resolução imediata pelo Ruleset.
- * Falha aqui não rola nada; retry refaz a leitura.
+ * Etapa 1 — leitura. Sem teste, o turno completa; com teste proposto, pausa em
+ * `pendente-rolagem` sem rolar nem alterar o estado. Falha aqui não rola nada;
+ * retry refaz a leitura.
  */
 export async function executarEtapaLeitura(
   deps: DependenciasTurno,
@@ -170,16 +171,43 @@ export async function executarEtapaLeitura(
     };
   }
 
+  return {
+    turn: { ...base, phase: 'pendente-rolagem', decision, meta },
+    estado: input.estado,
+  };
+}
+
+/**
+ * Etapa de rolagem — disparada pelo jogador quando o turno está em
+ * `pendente-rolagem`. Síncrona e local: rola 1× pelo Ruleset, aplica efeitos
+ * 1× e segue para `pendente-desfecho` (normal) ou `completa` (econômico).
+ * Nunca aceita um turno que já tenha resolução.
+ */
+export function resolverRolagem(
+  deps: DependenciasTurno,
+  input: ExecutarEtapaInput,
+): ResultadoEtapaTurno {
+  const { turn, estado } = input;
+  if (turn.resolution) {
+    throw new Error('O turno já foi rolado; o resultado não pode ser refeito.');
+  }
+  if (turn.phase !== 'pendente-rolagem') {
+    throw new Error('O turno não está aguardando rolagem.');
+  }
+  if (!turn.decision?.teste_proposto) {
+    throw new Error('O turno aguardando rolagem não tem teste proposto.');
+  }
+
   const { resolucao, estado: proximoEstado } = adjudicarTeste(
     deps.ruleset,
-    decision.teste_proposto,
-    input.estado,
+    turn.decision.teste_proposto,
+    estado,
     { rng: deps.rng, efeitos: deps.efeitos },
   );
 
-  const phase = base.mode === 'economico' ? 'completa' : 'pendente-desfecho';
+  const phase = turn.mode === 'economico' ? 'completa' : 'pendente-desfecho';
   return {
-    turn: { ...base, phase, decision, resolution: resolucao, meta },
+    turn: { ...turn, phase, resolution: resolucao },
     estado: proximoEstado,
   };
 }

@@ -477,6 +477,96 @@ async function focusNoTexto(page, texto) {
     .catch(() => false);
 }
 
+async function waitForProse(page, trecho, timeout = 15_000) {
+  await page.waitForFunction(
+    (esperado) => {
+      const paragrafos = Array.from(document.querySelectorAll('.master-prose p'));
+      return paragrafos.some((paragrafo) => (paragrafo.textContent || '').includes(esperado));
+    },
+    trecho,
+    { timeout },
+  );
+}
+
+async function waitForProseNoUltimoTurno(page, trecho, timeout = 15_000) {
+  await page.waitForFunction(
+    (esperado) => {
+      const turnos = document.querySelectorAll('.turn');
+      const ultimo = turnos[turnos.length - 1];
+      if (!ultimo) {
+        return false;
+      }
+      return Array.from(ultimo.querySelectorAll('.master-prose p')).some((paragrafo) =>
+        (paragrafo.textContent || '').includes(esperado),
+      );
+    },
+    trecho,
+    { timeout },
+  );
+}
+
+async function waitForProposal(page, pericia, cd) {
+  const botao = page.getByRole('button', { name: `Rolar D20 de ${pericia}, CD ${cd}`, exact: true });
+  await botao.waitFor({ state: 'visible', timeout: 15_000 });
+  return botao;
+}
+
+async function rolarESaltar(page, pericia, cd) {
+  const botao = await waitForProposal(page, pericia, cd);
+  await botao.click();
+  const pular = page.getByRole('button', { name: 'Pular animação' });
+  await pular.waitFor({ state: 'visible', timeout: 2500 });
+  await pular.click();
+}
+
+async function aguardarChamada(condicao, timeoutMs = 2000) {
+  const inicio = Date.now();
+  while (Date.now() - inicio < timeoutMs) {
+    if (condicao()) {
+      return Date.now() - inicio;
+    }
+    await sleep(25);
+  }
+  return -1;
+}
+
+async function observarRolagem(page) {
+  await page.evaluate(() => {
+    const estado = { estagios: [], viuPular: false, viuDadoRolando: false };
+    const registrar = () => {
+      const cartoes = Array.from(document.querySelectorAll('.roll-card[data-roll-state="resultado"]'));
+      const cartao = cartoes[cartoes.length - 1];
+      const estagio = cartao?.getAttribute('data-reveal-stage');
+      if (estagio && estado.estagios[estado.estagios.length - 1] !== estagio) {
+        estado.estagios.push(estagio);
+      }
+      if (document.querySelector('.roll-reveal-controls button')) {
+        estado.viuPular = true;
+      }
+      if (estagio === 'dado' && cartao?.querySelector('.roll-dice[data-rolling="true"]')) {
+        estado.viuDadoRolando = true;
+      }
+    };
+    const observador = new MutationObserver(registrar);
+    observador.observe(document.body, {
+      attributes: true,
+      childList: true,
+      subtree: true,
+      attributeFilter: ['data-reveal-stage'],
+    });
+    window.__vigiliaRolagem = { estado, observador };
+    registrar();
+  });
+}
+
+async function encerrarObservacaoRolagem(page) {
+  return page.evaluate(() => {
+    const registro = window.__vigiliaRolagem;
+    registro?.observador?.disconnect();
+    return registro?.estado ?? { estagios: [], viuPular: false };
+  });
+}
+
 /* ---------- Execução ---------- */
 
 let preview = null;
@@ -728,26 +818,88 @@ async function run() {
   check(await dialog.getByText('“O Mestre está pronto para narrar.”').isVisible(), 'teste de conexão mostra mensagem em pt-BR');
   await screenshot(page, '03-desktop-config-testada.png');
 
-  // 7. Salvar e enviar ação → leitura + Ruleset + desfecho (turno com teste)
+  // 7. Salvar e enviar ação → leitura pausa na proposta de rolagem (1B.2)
   await dialog.getByRole('button', { name: 'Salvar e enviar ação' }).click();
   await dialog.waitFor({ state: 'detached' });
-  await page.getByText('O Mestre está lendo a cena…').waitFor({ timeout: 5000 });
+  check(await page.locator('.suggestions-label').getByText('O Mestre está lendo a cena', { exact: true }).isVisible(), 'compositor informa a etapa de leitura');
   check(await page.locator('.suggestions-skeleton .suggestion.is-skeleton').count() === 3, 'esqueleto de sugestões durante carregamento');
   check(await page.locator('.send-button').isDisabled(), 'envio desabilitado durante carregamento');
   await settleFonts(page);
   await screenshot(page, '04-desktop-carregando.png');
 
-  await page.locator('.master-prose').getByText('Odila limpa o balcão com um pano que já foi branco').waitFor({ timeout: 15_000 });
-  // A leitura e o cartão aparecem antes do desfecho (etapa 2 em andamento).
-  await page.locator('.roll-card').waitFor({ timeout: 5000 });
-  check(await page.locator('.roll-card').isVisible(), 'cartão de resultado visível já na etapa de desfecho');
-  check(await page.locator('.roll-card').getByText('O Mestre está narrando o desfecho…').isVisible(), 'cartão mantém leitura e rolagem com aviso de desfecho em andamento');
-  check(await page.getByText('A rolagem já foi feita; aguarde o desfecho para enviar outra ação.').isVisible(), 'compositor informa a etapa de desfecho');
+  await waitForProse(page, 'Odila limpa o balcão com um pano que já foi branco');
+  const botaoRolar1 = await waitForProposal(page, 'Percepção', 13);
+  check(await page.locator('.roll-proposal[data-roll-state="proposta"]').isVisible(), 'proposta de rolagem visível com o teste preparado pelo Ruleset');
+  check(await page.getByText('Teste proposto', { exact: true }).isVisible(), 'cartão de proposta identificado como Teste proposto');
+  check(await page.getByText('O Ruleset calcula e rola. O resultado é final.').isVisible(), 'microcopy explica que o Ruleset calcula e rola');
+  check((await page.locator('.suggestions-label').innerText()).trim() === 'Aguardando sua rolagem', 'compositor informa que aguarda a rolagem');
+  check((await page.locator('#composer-hint').innerText()).trim() === 'Role o D20 para continuar.', 'dica orienta a rolar o D20');
+  check(await page.locator('.send-button').isDisabled(), 'envio bloqueado enquanto aguarda a rolagem');
+  check((await rolagensFeitas()) === 0, 'nenhum dado foi rolado antes do clique do jogador');
+  check(gemini.calls.decisions === 1 && gemini.calls.outcomes === 0 && gemini.calls.repairs === 0, 'leitura pausa antes do desfecho: só a chamada de leitura foi feita');
+  check((await page.locator('.sr-only[role="status"]').textContent()) === 'Teste proposto de Percepção, CD 13. Role o D20 para continuar.', 'aria-live anuncia a proposta de rolagem');
+  check((await page.locator('.master-prose .entity--pessoa').first().textContent()) === 'Odila', 'destaque narrativo marca Odila na prosa da leitura');
+  check((await page.locator('.master-prose .entity--pessoa').first().getAttribute('data-categoria')) === 'pessoa', 'entidade destacada expõe data-categoria');
+  check((await page.locator('.opening .entity').count()) === 0, 'abertura autoral não recebe destaque narrativo');
+  const legenda = page.locator('details.entity-legend');
+  check(await legenda.isVisible(), 'legenda de destaques disponível após a narração do Mestre');
+  check((await legenda.getAttribute('open')) === null, 'legenda de destaques começa recolhida');
+  await noHorizontalOverflow(page, 'desktop proposta de rolagem');
+  await settleFonts(page);
+  await screenshot(page, '04b-desktop-proposta-rolagem.png');
+
+  // Clique do jogador: revelação em 3 estágios antes de qualquer chamada de desfecho
+  await observarRolagem(page);
+  const chamadasAntesDaRolagem1 = gemini.calls.total;
+  await botaoRolar1.click();
+  const cartaoRolagem1 = page.locator('.roll-card[data-roll-state="resultado"]').last();
+  await cartaoRolagem1.waitFor({ state: 'visible', timeout: 1500 });
+  check((await rolagensFeitas()) === 1, 'clique em Rolar D20 gerou exatamente uma rolagem do Ruleset');
+  check(gemini.calls.outcomes === 0 && gemini.calls.total === chamadasAntesDaRolagem1, 'nenhuma chamada de desfecho antes da revelação terminar');
+  const estadoInicial = await page.evaluate(() => {
+    const cartao = document.querySelector('.roll-card[data-roll-state="resultado"]');
+    return {
+      ariaBusy: cartao?.getAttribute('aria-busy'),
+      label: document.querySelector('.suggestions-label')?.textContent?.trim() ?? '',
+      dica: document.querySelector('#composer-hint')?.textContent?.trim() ?? '',
+      envioDesabilitado: Boolean(document.querySelector('.send-button')?.hasAttribute('disabled')),
+      pularVisivel: Boolean(document.querySelector('.roll-reveal-controls button')),
+    };
+  });
+  check(estadoInicial.ariaBusy === 'true', 'cartão anuncia aria-busy durante a revelação');
+  check(estadoInicial.pularVisivel, 'botão Pular animação disponível durante a revelação');
+  check(estadoInicial.label === 'Resolvendo o teste', 'compositor informa a resolução do teste');
+  check(estadoInicial.dica === 'O Ruleset está resolvendo o teste; aguarde o resultado.', 'dica informa que o Ruleset está resolvendo o teste');
+  check(estadoInicial.envioDesabilitado, 'envio bloqueado durante a revelação');
+  const focoNoCartao = await page
+    .waitForFunction(() => document.activeElement?.getAttribute('data-roll-state') === 'resultado', null, { timeout: 1200 })
+    .then(() => true)
+    .catch(() => false);
+  check(focoNoCartao, 'foco vai para o cartão de rolagem');
+  await page.locator('.roll-card[data-roll-state="resultado"][data-reveal-stage="fim"]').waitFor({ timeout: 5000 });
+  const observacao1 = await encerrarObservacaoRolagem(page);
+  check(observacao1.estagios.join(',') === 'dado,modificador,veredito,fim', `revelação percorreu os 3 estágios (${observacao1.estagios.join(' → ')})`);
+  check(observacao1.viuPular, 'controle Pular animação montado durante a revelação');
+  check(observacao1.viuDadoRolando, 'dado ciclando no estágio inicial');
+  check(await cartaoRolagem1.getByText('Sucesso', { exact: true }).isVisible(), 'veredito com texto e ícone aparece no fim da revelação');
+  check(((await cartaoRolagem1.locator('.roll-summary').textContent()) ?? '').includes('total 14 — Sucesso.'), 'resumo mecânico exibido ao fim da revelação');
+  check(
+    (await cartaoRolagem1.locator('.roll-fact', { hasText: 'Modificador' }).innerText()).includes('+2'),
+    'modificador exibido ao fim da revelação',
+  );
+  const esperaDesfecho1 = await aguardarChamada(() => gemini.calls.outcomes === 1, 2000);
+  check(esperaDesfecho1 >= 0, `desfecho pedido somente ao fim da revelação (${esperaDesfecho1}ms)`);
+  check((await rolagensFeitas()) === 1, 'revelação não rolou dados extras');
+  check((await cartaoRolagem1.getAttribute('aria-busy')) === null, 'aria-busy removido ao fim da revelação');
+  check((await page.getByRole('button', { name: 'Pular animação' }).count()) === 0, 'botão Pular animação some ao fim da revelação');
+  check(await cartaoRolagem1.getByText('O Mestre está narrando o desfecho…').isVisible(), 'cartão mantém leitura e rolagem com aviso de desfecho em andamento');
+  check((await page.locator('.suggestions-label').innerText()).trim() === 'O Mestre está narrando o desfecho', 'compositor informa a etapa de desfecho');
+  check((await page.locator('#composer-hint').innerText()).trim() === 'A rolagem já foi feita; aguarde o desfecho para enviar outra ação.', 'compositor informa que a rolagem já foi feita');
   check(await page.locator('.send-button').isDisabled(), 'envio continua desabilitado durante o desfecho');
   await settleFonts(page);
-  await screenshot(page, '04b-desktop-desfecho-carregando.png');
+  await screenshot(page, '04c-desktop-desfecho-carregando.png');
 
-  await page.locator('.master-prose').getByText('Você acompanha o gesto de Odila').waitFor({ timeout: 15_000 });
+  await waitForProse(page, 'Você acompanha o gesto de Odila');
   check(await page.locator('.player-action').first().isVisible(), 'ação do jogador registrada na crônica');
   check(await page.getByText('JSON validado').isVisible(), 'metadados exibem JSON validado');
   check(await page.locator('.master-meta').getByText('Google Gemini').isVisible(), 'metadados exibem provedor');
@@ -781,30 +933,74 @@ async function run() {
   check((await page.evaluate(() => localStorage.length)) === 0, 'chave não vai para localStorage sem marcar “lembrar”');
   check((await rolagensFeitas()) === 1, 'turno com teste rolou exatamente um dado');
   check((await page.locator('.sr-only[role="status"]').textContent()) === 'Desfecho narrado pelo Mestre.', 'aria-live anuncia o turno concluído sem duplicar a narração');
+  const prosaDecisao1 = await page.locator('.master-prose').first().locator('p').allTextContents();
+  check(prosaDecisao1.join('\n\n') === FIRST_DECISION.narracao, 'destaque preserva o texto integral da leitura do Mestre');
+  const prosaDesfecho1 = await page.locator('.master-prose').nth(1).locator('p').allTextContents();
+  check(prosaDesfecho1.join('\n\n') === FIRST_OUTCOME.narracao, 'destaque preserva o texto integral do desfecho do Mestre');
+  const entidadesOdila = await page.locator('.master-prose .entity--pessoa').allTextContents();
+  check(entidadesOdila.filter((texto) => texto === 'Odila').length >= 2, 'destaque narrativo marca Odila nas duas prosas do Mestre');
+  check(await legenda.isVisible(), 'legenda de destaques permanece visível com a crônica');
+  await legenda.locator('summary').click();
+  check((await legenda.getAttribute('open')) !== null, 'legenda de destaques abre ao clicar no resumo');
+  check((await legenda.locator('li').count()) === 6, 'legenda lista as seis categorias de destaque');
+  const rotulosLegenda = await legenda.locator('.entity-legend-label').allTextContents();
+  check(rotulosLegenda.join(',') === 'Jogador,Pessoa,Lugar,Item,Facção,Saber', `legenda nomeia as categorias (${rotulosLegenda.join(', ')})`);
+  await legenda.scrollIntoViewIfNeeded();
+  await settleFonts(page);
+  await screenshot(page, '05b-desktop-legenda.png');
+  await legenda.locator('summary').click();
+  check((await legenda.getAttribute('open')) === null, 'legenda volta a ficar recolhida');
+  await page.evaluate(() => {
+    const feed = document.querySelector('.chronicle-feed');
+    if (feed) {
+      feed.scrollTop = feed.scrollHeight;
+    }
+  });
+  await sleep(200);
   await noHorizontalOverflow(page, 'desktop após turno');
   await settleFonts(page);
   await screenshot(page, '05-desktop-turno.png');
 
-  // 8. Leitura fora do contrato → reparo único na etapa 1 → desfecho
+  // 8. Leitura fora do contrato → reparo único na etapa 1 → pausa → rolagem → desfecho
   await page.locator('#action-input').fill('Pergunto a Odila sobre o corvo.');
   await page.locator('#action-input').press('Enter');
-  await page.locator('.master-prose').getByText('Ao ouvir o nome do corvo, Odila para de limpar o balcão').waitFor({ timeout: 15_000 });
-  await page.locator('.master-prose').getByText('Odila sustenta o seu olhar sem recuar').waitFor({ timeout: 15_000 });
+  await waitForProse(page, 'Ao ouvir o nome do corvo, Odila para de limpar o balcão');
+  const desfechosAntesCorvo = gemini.calls.outcomes;
+  check(gemini.calls.outcomes === 1 && gemini.calls.decisions === 2, 'leitura reparada pausou sem chamar o desfecho');
+  const botaoCorvo = await waitForProposal(page, 'Intimidação', 16);
+  check(await page.locator('.roll-proposal').getByText('Dificuldade difícil', { exact: true }).isVisible(), 'proposta exibe a dificuldade difícil');
+  await botaoCorvo.click();
+  const pularCorvo = page.getByRole('button', { name: 'Pular animação' });
+  await pularCorvo.waitFor({ state: 'visible', timeout: 2500 });
+  await pularCorvo.click();
+  const esperaDesfechoCorvo = await aguardarChamada(() => gemini.calls.outcomes === desfechosAntesCorvo + 1, 2000);
+  check(esperaDesfechoCorvo >= 0 && esperaDesfechoCorvo < 1000, `Pular animação conclui e pede o desfecho imediatamente (${esperaDesfechoCorvo}ms)`);
+  await waitForProse(page, 'Odila sustenta o seu olhar sem recuar');
   check(gemini.calls.decisionRepairs === 1 && gemini.calls.repairs === 1, 'JSON inválido na leitura disparou exatamente um reparo');
   check(gemini.calls.lastDecisionRepairPrompt.includes('# Correção obrigatória de formato — etapa de leitura'), 'reparo da leitura usa o prompt da etapa 1');
   check(await page.locator('.master-meta').last().getByText('Formato corrigido na leitura').isVisible(), 'metadado indica reparo na leitura');
   check(await page.locator('.master-meta').last().getByText('3 chamadas').isVisible(), 'turno com reparo na leitura exibe 3 chamadas lógicas');
+  check((await rolagensFeitas()) === 2, 'segundo teste rolou exatamente um dado');
   const segundoCartao = page.locator('.roll-card').last();
   check(await segundoCartao.getByText('Intimidação', { exact: true }).isVisible(), 'perícia do teste reparado exibida');
   check(await segundoCartao.getByText('Dificuldade difícil', { exact: true }).isVisible(), 'dificuldade difícil exibida');
   check(await segundoCartao.getByText(/total 9 — Falha\./).isVisible(), 'falha determinística exibida no cartão');
+  check(await segundoCartao.locator('.roll-card, .roll-proposal').count() === 0 && (await page.getByRole('button', { name: 'Rolar D20 de Intimidação, CD 16' }).count()) === 0, 'botão de rolar some após o resultado');
   check((await page.locator('.turn').count()) === 2, 'dois turnos na crônica');
   await settleFonts(page);
   await screenshot(page, '06-desktop-reparo-leitura.png');
 
-  // 9. 429 no desfecho: a rolagem é mantida e o retry refaz só o desfecho
+  // 9. 429 no desfecho: pausa, rolagem do jogador; a rolagem é mantida e o retry refaz só o desfecho
   await page.locator('#action-input').fill('Peço a lista de nomes, mesmo sem saber da cota.');
   await page.locator('.send-button').click();
+  await waitForProse(page, 'Lista de nomes?');
+  const desfechosAntesCota = gemini.calls.outcomes;
+  const botaoCota = await waitForProposal(page, 'Persuasão', 13);
+  check(gemini.calls.outcomes === desfechosAntesCota && (await rolagensFeitas()) === 2, 'teste da cota aguarda o jogador sem pedir desfecho nem rolar');
+  await botaoCota.click();
+  const pularCota = page.getByRole('button', { name: 'Pular animação' });
+  await pularCota.waitFor({ state: 'visible', timeout: 2500 });
+  await pularCota.click();
   await page.locator('.turn-error[role="alert"]').waitFor({ timeout: 10_000 });
   check(await page.locator('.turn-error').getByText('O limite gratuito do Google Gemini foi atingido.').isVisible(), 'erro de cota no desfecho exibido com mensagem amigável');
   check((await page.locator('.turn-error .error-hint').textContent()).includes('2 requisições'), 'dica do 429 cita o custo de 2 requisições');
@@ -822,7 +1018,7 @@ async function run() {
   await settleFonts(page);
   await screenshot(page, '07-desktop-erro-desfecho.png');
   await page.locator('.turn-error').getByRole('button', { name: 'Tentar novamente' }).click();
-  await page.locator('.master-prose').getByText('Odila solta o pano sobre o balcão e não responde').waitFor({ timeout: 15_000 });
+  await waitForProse(page, 'Odila solta o pano sobre o balcão e não responde');
   check((await page.locator('.turn').count()) === 3, 'terceiro turno concluído após nova tentativa');
   check((await page.locator('.turn-error').count()) === 0, 'erro some após nova tentativa');
   check((await rolagensFeitas()) === rolagensAntesDoRetry, 'retry do desfecho não rolou dados de novo');
@@ -839,11 +1035,17 @@ async function run() {
   await settleFonts(page);
   await screenshot(page, '07b-desktop-retry-desfecho.png');
 
-  // 9b. Desfecho fora do contrato → reparo único na etapa 2
+  // 9b. Leitura pausa → rolagem → desfecho fora do contrato → reparo único na etapa 2
   await page.locator('#action-input').fill('Pergunto quem costumava recolher as listas.');
   await page.locator('#action-input').press('Enter');
-  await page.locator('.master-prose').getByText('A pergunta fica no ar entre vocês').waitFor({ timeout: 15_000 });
-  await page.locator('.master-prose').getByText('Você repara que a porta dos fundos foi entreaberta de dentro para fora').waitFor({ timeout: 15_000 });
+  await waitForProse(page, 'A pergunta fica no ar entre vocês');
+  const botaoDialogo = await waitForProposal(page, 'Investigação', 13);
+  check(gemini.calls.outcomes === 4 && (await rolagensFeitas()) === 3, 'leitura de diálogo pausa antes de rolar e de pedir o desfecho');
+  await botaoDialogo.click();
+  const pularDialogo = page.getByRole('button', { name: 'Pular animação' });
+  await pularDialogo.waitFor({ state: 'visible', timeout: 2500 });
+  await pularDialogo.click();
+  await waitForProse(page, 'Você repara que a porta dos fundos foi entreaberta de dentro para fora');
   check(gemini.calls.outcomeRepairs === 1, 'JSON inválido no desfecho disparou exatamente um reparo');
   check(gemini.calls.lastOutcomeRepairPrompt.includes('# Correção obrigatória de formato — etapa de desfecho'), 'reparo do desfecho usa o prompt da etapa 2');
   check(gemini.calls.lastOutcomeRepairPrompt.includes('# Resultado mecânico (já decidido pelo Ruleset'), 'reparo do desfecho recebe o resultado mecânico do Ruleset');
@@ -862,7 +1064,7 @@ async function run() {
   const cartoesAntesSemTeste = await page.locator('.roll-card').count();
   await page.locator('#action-input').fill('Sento no banco mais próximo e espero ela continuar.');
   await page.locator('#action-input').press('Enter');
-  await page.locator('.master-prose').getByText('Você senta no banco mais próximo').waitFor({ timeout: 15_000 });
+  await waitForProse(page, 'Você senta no banco mais próximo');
   check(gemini.calls.total === chamadasAntesSemTeste + 1, 'turno sem teste fez uma única chamada');
   check((await page.locator('.roll-card').count()) === cartoesAntesSemTeste, 'turno sem teste não criou cartão de rolagem');
   check((await rolagensFeitas()) === 4, 'turno sem teste não rolou dados');
@@ -919,11 +1121,20 @@ async function run() {
   const desfechosAntesEconomia = gemini.calls.outcomes;
   await page.locator('#action-input').fill('Observo o salão e procuro quem esteja prestando atenção em mim.');
   await page.locator('#action-input').press('Enter');
-  await page.locator('.master-prose').getByText('Você corre os olhos pelo salão').waitFor({ timeout: 15_000 });
+  await waitForProse(page, 'Você corre os olhos pelo salão');
+  const botaoEconomico = await waitForProposal(page, 'Percepção', 13);
+  check(gemini.calls.total === chamadasAntesEconomia + 1 && gemini.calls.outcomes === desfechosAntesEconomia, 'modo econômico pausa na proposta após uma única chamada');
+  check((await page.locator('.suggestions-label').innerText()).trim() === 'Aguardando sua rolagem', 'modo econômico também aguarda o clique do jogador');
+  check((await rolagensFeitas()) === 4, 'modo econômico ainda não rolou antes do clique');
+  await botaoEconomico.click();
+  const pularEconomico = page.getByRole('button', { name: 'Pular animação' });
+  await pularEconomico.waitFor({ state: 'visible', timeout: 2500 });
+  await pularEconomico.click();
   await page.locator('.master-meta').last().getByText('1 chamada').waitFor({ timeout: 15_000 });
   check(gemini.calls.total === chamadasAntesEconomia + 1, 'modo econômico usou 1 chamada no turno com teste');
   check(gemini.calls.outcomes === desfechosAntesEconomia, 'modo econômico não chamou a etapa de desfecho');
   check((await rolagensFeitas()) === 5, 'modo econômico ainda rolou o dado pelo Ruleset');
+  check((await page.locator('.sr-only[role="status"]').textContent()) === 'Teste de Percepção resolvido: total 14, sucesso.', 'aria-live anuncia o resultado resolvido no modo econômico');
   const cartaoEconomico = page.locator('.roll-card').last();
   check(await cartaoEconomico.getByText(/total 14 — Sucesso\./).isVisible(), 'resultado do teste exibido no modo econômico');
   check(await cartaoEconomico.getByText(/Modo econômico: o Ruleset resolveu o teste/).isVisible(), 'cartão explica o modo econômico');
@@ -932,6 +1143,43 @@ async function run() {
   check((await page.locator('.turn').count()) === 7, 'sétimo turno concluído no modo econômico');
   await settleFonts(page);
   await screenshot(page, '08d-desktop-economico.png');
+
+  // 10d. prefers-reduced-motion: resultado e desfecho sem animação nem botão de pular
+  await page.getByRole('button', { name: /Configurações do Mestre de IA/ }).click();
+  await dialog.waitFor({ state: 'visible' });
+  await dialog.getByRole('checkbox', { name: /Modo econômico/ }).click();
+  await dialog.getByRole('button', { name: 'Salvar e usar' }).click();
+  await dialog.waitFor({ state: 'detached' });
+  check((await page.evaluate(() => localStorage.getItem('vigilia.prefs.v1'))) === '{"modoEconomico":false}', 'modo econômico desligado volta a preferência para normal');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sleep(100);
+  const chamadasAntesReduzido = gemini.calls.total;
+  const desfechosAntesReduzido = gemini.calls.outcomes;
+  await page.locator('#action-input').fill('Ajusto o manto e observo a porta.');
+  await page.locator('#action-input').press('Enter');
+  await waitForProseNoUltimoTurno(page, 'Odila limpa o balcão com um pano que já foi branco');
+  const botaoReduzido = await waitForProposal(page, 'Percepção', 13);
+  await observarRolagem(page);
+  const inicioReduzido = Date.now();
+  await botaoReduzido.click();
+  const cartaoReduzido = page.locator('.turn').last().locator('.roll-card[data-roll-state="resultado"]');
+  await cartaoReduzido.waitFor({ state: 'visible', timeout: 1500 });
+  check((await cartaoReduzido.getAttribute('data-reveal-stage')) === 'fim', 'com reduced motion o cartão já nasce no estágio final');
+  check((await cartaoReduzido.getAttribute('aria-busy')) === null, 'com reduced motion o cartão não fica ocupado');
+  check((await page.locator('.roll-reveal-controls').count()) === 0, 'com reduced motion não há botão Pular animação');
+  check(await cartaoReduzido.getByText('Sucesso', { exact: true }).isVisible(), 'resultado aparece imediatamente com reduced motion');
+  const esperaReduzido = await aguardarChamada(() => gemini.calls.outcomes === desfechosAntesReduzido + 1, 1400);
+  check(esperaReduzido >= 0, `com reduced motion o desfecho é pedido sem esperar animação (${Date.now() - inicioReduzido}ms)`);
+  const observacaoReduzida = await encerrarObservacaoRolagem(page);
+  check(observacaoReduzida.estagios.every((estagio) => estagio === 'fim') && !observacaoReduzida.viuPular, `com reduced motion só houve o estágio final (${observacaoReduzida.estagios.join(' → ')})`);
+  await waitForProseNoUltimoTurno(page, 'Odila solta o pano sobre o balcão e não responde');
+  check((await rolagensFeitas()) === 6, 'turno com reduced motion rolou exatamente um dado');
+  check(gemini.calls.total === chamadasAntesReduzido + 2, 'turno com reduced motion usou leitura + desfecho');
+  check(await page.locator('.master-meta').last().getByText('2 chamadas').isVisible(), 'metadados do turno com reduced motion exibem 2 chamadas');
+  check((await page.locator('.turn').count()) === 8, 'oitavo turno concluído com reduced motion');
+  await settleFonts(page);
+  await screenshot(page, '08e-desktop-reduced-motion.png');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   // 11. Compacto / mobile
   await page.setViewportSize({ width: 390, height: 844 });

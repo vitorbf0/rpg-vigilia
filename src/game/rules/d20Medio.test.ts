@@ -214,6 +214,49 @@ describe('Ruleset d20-medio v0.1.0 — resolverTeste', () => {
     ).toThrow(/Perícia desconhecida/);
   });
 
+  it('prepara o teste sem consumir RNG e com os mesmos campos que o resultado', () => {
+    const rng = fixedRng();
+    const ruleset = criarRulesetD20Medio(rng);
+    const preparo = ruleset.prepararTeste(pedido, FICHA);
+
+    expect(rng.calls).toEqual([]);
+    expect(preparo).toEqual({
+      pericia: 'percepcao',
+      periciaLabel: 'Percepção',
+      atributo: 'sab',
+      dificuldade: 'media',
+      cd: 13,
+      modificador: 2,
+      proficiencia: 2,
+      bonus: 4,
+      modo: 'normal',
+    });
+
+    const resultado = criarRulesetD20Medio(fixedRng(10)).resolverTeste(pedido, FICHA);
+    expect(resultado).toMatchObject(preparo);
+  });
+
+  it('prepara perícia não treinada e modos de vantagem/desvantagem sem rolar', () => {
+    const rng = fixedRng();
+    const ruleset = criarRulesetD20Medio(rng);
+
+    const semTreino = ruleset.prepararTeste({ pericia: 'atletismo', dificuldade: 'dificil' }, FICHA);
+    expect(semTreino).toMatchObject({
+      periciaLabel: 'Atletismo',
+      dificuldade: 'dificil',
+      cd: 16,
+      modificador: 0,
+      proficiencia: 0,
+      bonus: 0,
+      modo: 'normal',
+    });
+
+    expect(ruleset.prepararTeste(pedido, FICHA, { vantagens: 2, desvantagens: 1 }).modo).toBe('vantagem');
+    expect(ruleset.prepararTeste(pedido, FICHA, { vantagens: 1, desvantagens: 3 }).modo).toBe('desvantagem');
+    expect(ruleset.prepararTeste(pedido, FICHA, { vantagens: 2, desvantagens: 2 }).modo).toBe('normal');
+    expect(rng.calls).toEqual([]);
+  });
+
   it('usa apenas o RNG injetado; nenhum arquivo de regra chama Math.random', () => {
     const rulesDir = new URL('./', import.meta.url);
     for (const file of ['catalog.ts', 'rng.ts', 'd20Medio.ts', 'types.ts']) {

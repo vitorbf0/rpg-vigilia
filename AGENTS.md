@@ -4,7 +4,7 @@ Guia curto para agentes de IA que trabalham neste repositório. As instruções 
 
 ## Leitura obrigatória antes de qualquer tarefa
 
-1. [`docs/ROADMAP.md`](docs/ROADMAP.md) — §0 (como usar e manter), §1 (princípios), §3 (estado atual — Fases 1A, 1A.1 e 1B), §4 (Portão V), §5 (roadmap), a seção da subfase atual e §12 (decisões).
+1. [`docs/ROADMAP.md`](docs/ROADMAP.md) — §0 (como usar e manter), §1 (princípios), §3 (estado atual — Fases 1A, 1A.1, 1B, 1B.2 e 1B.3), §4 (Portão V), §5 (roadmap), a seção da subfase atual e §12 (decisões).
 2. [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) — como o código está construído hoje.
 3. [`docs/PROVEDORES.md`](docs/PROVEDORES.md) — operação dos provedores de IA.
 4. [`README.md`](README.md) — scripts, uso e deploy.

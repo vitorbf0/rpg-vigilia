@@ -16,6 +16,7 @@ import {
   executarEtapaDesfecho,
   executarEtapaLeitura,
   modoDePreferencia,
+  resolverRolagem,
   type DependenciasTurno,
   type Narrador,
 } from './turn';
@@ -217,7 +218,7 @@ describe('executarEtapaLeitura', () => {
     expect(fake.chamadasDecidir[0]?.contexto.resumoEstado).toContain('Viajante');
   });
 
-  it('teste no modo normal: resolve 1× pelo Ruleset, aplica efeitos 1× e prepara o desfecho', async () => {
+  it('teste proposto: leitura pausa em pendente-rolagem sem rolar, sem aplicar efeitos e com estado intacto', async () => {
     const { rng, chamadas } = rngRoteirizado(12);
     const fake = criarNarrador({ decisoes: [{ data: DECISAO_COM_TESTE, meta: { latencyMs: 120 } }] });
     const { deps, ruleset } = montarDeps(fake.narrador, rng);
@@ -230,31 +231,13 @@ describe('executarEtapaLeitura', () => {
       turnsAnteriores: [],
     });
 
-    expect(chamadas).toEqual([20]);
-    expect(espiaoEfeitos).toHaveBeenCalledTimes(1);
-    expect(espiaoEfeitos).toHaveBeenCalledWith(estado, []);
-    expect(resultado.estado).not.toBe(estado);
-    expect(resultado.turn.phase).toBe('pendente-desfecho');
+    expect(chamadas).toEqual([]);
+    expect(espiaoEfeitos).not.toHaveBeenCalled();
+    expect(resultado.estado).toBe(estado);
+    expect(resultado.turn.phase).toBe('pendente-rolagem');
     expect(resultado.turn.decision).toEqual(DECISAO_COM_TESTE);
+    expect(resultado.turn.resolution).toBeUndefined();
     expect(resultado.turn.outcome).toBeUndefined();
-    expect(resultado.turn.resolution).toMatchObject({
-      pericia: 'percepcao',
-      periciaLabel: 'Percepção',
-      dificuldade: 'media',
-      cd: 13,
-      dados: [12],
-      dado: 12,
-      modificador: 2,
-      proficiencia: 2,
-      bonus: 4,
-      total: 16,
-      modo: 'normal',
-      sucesso: true,
-      critico: null,
-      efeitosAplicados: [],
-      resumoMecanico:
-        'Teste de Percepção (dificuldade média, CD 13): d20 12 +2 (modificador) +2 (proficiência) = total 16 — Sucesso.',
-    });
     expect(resultado.turn.meta).toMatchObject({
       latencyMs: 120,
       repaired: false,
@@ -263,16 +246,26 @@ describe('executarEtapaLeitura', () => {
     expect(fake.chamadasDesfechar).toHaveLength(0);
   });
 
-  it('modo econômico: 1 chamada, Ruleset resolve e o turno encerra sem desfecho', async () => {
+  it('modo econômico: leitura pausa sem rolar; rolar resolve 1×, encerra sem desfecho e mantém sugestões', async () => {
     const { rng, chamadas } = rngRoteirizado(12);
     const fake = criarNarrador({ decisoes: [{ data: DECISAO_COM_TESTE, meta: { latencyMs: 95 } }] });
     const { deps, ruleset } = montarDeps(fake.narrador, rng);
     const espiaoEfeitos = vi.spyOn(ruleset, 'aplicarEfeitos');
     const estado = estadoInicial();
 
-    const resultado = await executarEtapaLeitura(deps, {
+    const leitura = await executarEtapaLeitura(deps, {
       turn: turnoBase('economico'),
       estado,
+      turnsAnteriores: [],
+    });
+
+    expect(leitura.turn.phase).toBe('pendente-rolagem');
+    expect(chamadas).toEqual([]);
+    expect(espiaoEfeitos).not.toHaveBeenCalled();
+
+    const resultado = resolverRolagem(deps, {
+      turn: leitura.turn,
+      estado: leitura.estado,
       turnsAnteriores: [],
     });
 
@@ -336,9 +329,19 @@ describe('executarEtapaLeitura', () => {
     });
 
     expect(fake.chamadasDecidir).toHaveLength(2);
-    expect(retry.turn.phase).toBe('pendente-desfecho');
+    expect(retry.turn.phase).toBe('pendente-rolagem');
     expect(retry.turn.error).toBeUndefined();
     expect(retry.turn.decision).toEqual(DECISAO_COM_TESTE);
+    expect(chamadas).toEqual([]);
+    expect(espiaoEfeitos).not.toHaveBeenCalled();
+
+    const rolado = resolverRolagem(deps, {
+      turn: retry.turn,
+      estado: retry.estado,
+      turnsAnteriores: [],
+    });
+
+    expect(rolado.turn.phase).toBe('pendente-desfecho');
     expect(chamadas).toEqual([20]);
     expect(espiaoEfeitos).toHaveBeenCalledTimes(1);
   });
@@ -361,9 +364,14 @@ describe('executarEtapaLeitura', () => {
       estado: estadoInicial(),
       turnsAnteriores: [],
     });
-    const completo = await executarEtapaDesfecho(deps, {
+    const rolado = resolverRolagem(deps, {
       turn: leitura.turn,
       estado: leitura.estado,
+      turnsAnteriores: [],
+    });
+    const completo = await executarEtapaDesfecho(deps, {
+      turn: rolado.turn,
+      estado: rolado.estado,
       turnsAnteriores: [],
     });
 
@@ -433,6 +441,95 @@ describe('executarEtapaLeitura', () => {
   });
 });
 
+describe('resolverRolagem', () => {
+  it('rola 1× pelo Ruleset com o RNG injetado, aplica efeitos 1× e prepara o desfecho', async () => {
+    const { rng, chamadas } = rngRoteirizado(12);
+    const fake = criarNarrador({ decisoes: [{ data: DECISAO_COM_TESTE, meta: { latencyMs: 120 } }] });
+    const { deps, ruleset } = montarDeps(fake.narrador, rng);
+    const espiaoEfeitos = vi.spyOn(ruleset, 'aplicarEfeitos');
+    const estado = estadoInicial();
+    const leitura = await executarEtapaLeitura(deps, {
+      turn: turnoBase('normal'),
+      estado,
+      turnsAnteriores: [],
+    });
+
+    const resultado = resolverRolagem(deps, {
+      turn: leitura.turn,
+      estado: leitura.estado,
+      turnsAnteriores: [],
+    });
+
+    expect(chamadas).toEqual([20]);
+    expect(espiaoEfeitos).toHaveBeenCalledTimes(1);
+    expect(espiaoEfeitos).toHaveBeenCalledWith(estado, []);
+    expect(resultado.estado).not.toBe(estado);
+    expect(resultado.turn.phase).toBe('pendente-desfecho');
+    expect(resultado.turn.decision).toEqual(DECISAO_COM_TESTE);
+    expect(resultado.turn.outcome).toBeUndefined();
+    expect(resultado.turn.resolution).toMatchObject({
+      pericia: 'percepcao',
+      periciaLabel: 'Percepção',
+      dificuldade: 'media',
+      cd: 13,
+      dados: [12],
+      dado: 12,
+      modificador: 2,
+      proficiencia: 2,
+      bonus: 4,
+      total: 16,
+      modo: 'normal',
+      sucesso: true,
+      critico: null,
+      efeitosAplicados: [],
+      resumoMecanico:
+        'Teste de Percepção (dificuldade média, CD 13): d20 12 +2 (modificador) +2 (proficiência) = total 16 — Sucesso.',
+    });
+    expect(resultado.turn.meta).toMatchObject({
+      latencyMs: 120,
+      repaired: false,
+      logicalCalls: 1,
+    });
+    expect(fake.chamadasDesfechar).toHaveLength(0);
+  });
+
+  it('recusa rolar fora de pendente-rolagem ou um turno que já tem resolução', async () => {
+    const { rng, chamadas } = rngRoteirizado(12, 5);
+    const fake = criarNarrador({ decisoes: [{ data: DECISAO_COM_TESTE }] });
+    const { deps, ruleset } = montarDeps(fake.narrador, rng);
+    const espiaoEfeitos = vi.spyOn(ruleset, 'aplicarEfeitos');
+    const estado = estadoInicial();
+
+    expect(() =>
+      resolverRolagem(deps, { turn: turnoBase('normal'), estado, turnsAnteriores: [] }),
+    ).toThrow(/aguardando rolagem/i);
+
+    const leitura = await executarEtapaLeitura(deps, {
+      turn: turnoBase('normal'),
+      estado,
+      turnsAnteriores: [],
+    });
+    const rolado = resolverRolagem(deps, {
+      turn: leitura.turn,
+      estado: leitura.estado,
+      turnsAnteriores: [],
+    });
+
+    expect(() =>
+      resolverRolagem(deps, { turn: rolado.turn, estado: rolado.estado, turnsAnteriores: [] }),
+    ).toThrow(/já foi rolado/i);
+    expect(() =>
+      resolverRolagem(deps, {
+        turn: { ...leitura.turn, resolution: rolado.turn.resolution },
+        estado,
+        turnsAnteriores: [],
+      }),
+    ).toThrow(/já foi rolado/i);
+    expect(chamadas).toEqual([20]);
+    expect(espiaoEfeitos).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('executarEtapaDesfecho', () => {
   it('turno normal completo: leitura + resolução + desfecho, sem rerolar nem reaplicar efeitos', async () => {
     const { rng, chamadas } = rngRoteirizado(12);
@@ -449,10 +546,15 @@ describe('executarEtapaDesfecho', () => {
       estado,
       turnsAnteriores: [],
     });
-    const resolucaoOriginal = leitura.turn.resolution;
-    const resultado = await executarEtapaDesfecho(deps, {
+    const rolado = resolverRolagem(deps, {
       turn: leitura.turn,
       estado: leitura.estado,
+      turnsAnteriores: [],
+    });
+    const resolucaoOriginal = rolado.turn.resolution;
+    const resultado = await executarEtapaDesfecho(deps, {
+      turn: rolado.turn,
+      estado: rolado.estado,
       turnsAnteriores: [],
     });
 
@@ -468,7 +570,7 @@ describe('executarEtapaDesfecho', () => {
     expect(resultado.turn.resolution).toEqual(resolucaoOriginal);
     expect(resultado.turn.outcome).toEqual(DESFECHO);
     expect(resultado.turn.error).toBeUndefined();
-    expect(resultado.estado).toBe(leitura.estado);
+    expect(resultado.estado).toBe(rolado.estado);
     expect(resultado.turn.meta).toMatchObject({
       latencyMs: 330,
       repaired: false,
@@ -502,9 +604,14 @@ describe('executarEtapaDesfecho', () => {
       estado,
       turnsAnteriores: [],
     });
-    const falha = await executarEtapaDesfecho(deps, {
+    const rolado = resolverRolagem(deps, {
       turn: leitura.turn,
       estado: leitura.estado,
+      turnsAnteriores: [],
+    });
+    const falha = await executarEtapaDesfecho(deps, {
+      turn: rolado.turn,
+      estado: rolado.estado,
       turnsAnteriores: [],
     });
 
@@ -515,11 +622,11 @@ describe('executarEtapaDesfecho', () => {
       message: 'Não foi possível alcançar o provedor.',
     });
     expect(falha.turn.decision).toEqual(DECISAO_COM_TESTE);
-    expect(falha.turn.resolution).toEqual(leitura.turn.resolution);
+    expect(falha.turn.resolution).toEqual(rolado.turn.resolution);
     expect(falha.turn.resolution?.dado).toBe(12);
     expect(falha.turn.outcome).toBeUndefined();
-    expect(falha.turn.meta).toEqual(leitura.turn.meta);
-    expect(falha.estado).toBe(leitura.estado);
+    expect(falha.turn.meta).toEqual(rolado.turn.meta);
+    expect(falha.estado).toBe(rolado.estado);
 
     const retry = await executarEtapaDesfecho(deps, {
       turn: falha.turn,
@@ -530,7 +637,7 @@ describe('executarEtapaDesfecho', () => {
     expect(retry.turn.phase).toBe('completa');
     expect(retry.turn.outcome).toEqual(DESFECHO);
     expect(retry.turn.error).toBeUndefined();
-    expect(retry.turn.resolution).toEqual(leitura.turn.resolution);
+    expect(retry.turn.resolution).toEqual(rolado.turn.resolution);
     expect(fake.chamadasDecidir).toHaveLength(1);
     expect(fake.chamadasDesfechar).toHaveLength(2);
     expect(fake.chamadasDesfechar[0]?.resolucao).toEqual(fake.chamadasDesfechar[1]?.resolucao);
@@ -560,9 +667,14 @@ describe('executarEtapaDesfecho', () => {
       estado: estadoInicial(),
       turnsAnteriores: [],
     });
-    const completo = await executarEtapaDesfecho(deps, {
+    const rolado = resolverRolagem(deps, {
       turn: leitura.turn,
       estado: leitura.estado,
+      turnsAnteriores: [],
+    });
+    const completo = await executarEtapaDesfecho(deps, {
+      turn: rolado.turn,
+      estado: rolado.estado,
       turnsAnteriores: [],
     });
 
@@ -624,8 +736,19 @@ describe('construirHistorico e continuidade entre turnos', () => {
       resolution: resolucao,
       error: { etapa: 'desfecho', code: 'rate_limit', message: 'Limite atingido.' },
     };
+    const aguardandoRolagem: ChronicleTurn = {
+      ...turnoBase('normal', 'Ação aguardando a rolagem.', 't-5'),
+      phase: 'pendente-rolagem',
+      decision: DECISAO_COM_TESTE,
+    };
 
-    const historico = construirHistorico([completo, economico, erroLeitura, erroDesfecho]);
+    const historico = construirHistorico([
+      completo,
+      economico,
+      erroLeitura,
+      erroDesfecho,
+      aguardandoRolagem,
+    ]);
 
     expect(historico).toEqual([
       { autor: 'jogador', texto: ACAO },
@@ -638,6 +761,8 @@ describe('construirHistorico e continuidade entre turnos', () => {
       { autor: 'jogador', texto: 'Ação cujo desfecho falhou.' },
       { autor: 'mestre', texto: DECISAO_COM_TESTE.narracao },
       { autor: 'sistema', texto: resolucao.resumoMecanico },
+      { autor: 'jogador', texto: 'Ação aguardando a rolagem.' },
+      { autor: 'mestre', texto: DECISAO_COM_TESTE.narracao },
     ]);
     expect(historico.some((entrada) => entrada.texto.includes('Ação que falhou'))).toBe(false);
   });
@@ -654,9 +779,14 @@ describe('construirHistorico e continuidade entre turnos', () => {
       estado: estadoInicial(),
       turnsAnteriores: [],
     });
-    const desfecho1 = await executarEtapaDesfecho(deps1, {
+    const rolado1 = resolverRolagem(deps1, {
       turn: leitura1.turn,
       estado: leitura1.estado,
+      turnsAnteriores: [],
+    });
+    const desfecho1 = await executarEtapaDesfecho(deps1, {
+      turn: rolado1.turn,
+      estado: rolado1.estado,
       turnsAnteriores: [],
     });
 

@@ -18,6 +18,7 @@ import type {
   AttributeId,
   CheckMode,
   CheckOptions,
+  CheckPreparation,
   CheckRequest,
   CheckResult,
   DerivedStats,
@@ -28,7 +29,7 @@ import type {
   SkillId,
 } from './types';
 
-export type { CheckOptions, CheckRequest, CheckResult, EfeitoMecanico } from './types';
+export type { CheckOptions, CheckPreparation, CheckRequest, CheckResult, EfeitoMecanico } from './types';
 
 export const D20_MEDIO_ID = 'd20-medio' as const;
 export const D20_MEDIO_VERSAO = '0.1.0';
@@ -40,6 +41,8 @@ export interface Ruleset {
   readonly pericias: readonly SkillDef[];
   readonly dificuldades: readonly DifficultyDef[];
   derivar(ficha: CharacterSheet): DerivedStats;
+  /** Deriva CD, bônus e modo sem rolar nem consumir RNG. */
+  prepararTeste(pedido: CheckRequest, ficha: CharacterSheet, opcoes?: CheckOptions): CheckPreparation;
   resolverTeste(pedido: CheckRequest, ficha: CharacterSheet, opcoes?: CheckOptions): CheckResult;
   aplicarEfeitos(estado: CampaignState, efeitos: readonly EfeitoMecanico[]): CampaignState;
   resumirParaIA(estado: CampaignState): string;
@@ -71,6 +74,31 @@ function modoDoTeste(opcoes: CheckOptions): CheckMode {
     return 'desvantagem';
   }
   return 'normal';
+}
+
+function prepararTeste(
+  pedido: CheckRequest,
+  ficha: CharacterSheet,
+  opcoes: CheckOptions = {},
+): CheckPreparation {
+  const pericia = periciaDef(pedido.pericia);
+  const atributo = atributoDef(pericia.attribute);
+  const dificuldade = dificuldadeDef(pedido.dificuldade);
+  const derived = derivar(ficha);
+  const modificador = derived.modificadores[atributo.id];
+  const proficiencia = ficha.periciasTreinadas.includes(pericia.id) ? derived.proficiencia : 0;
+
+  return {
+    pericia: pericia.id,
+    periciaLabel: pericia.label,
+    atributo: pericia.attribute,
+    dificuldade: dificuldade.id,
+    cd: cdParaDificuldade(dificuldade.id),
+    modificador,
+    proficiencia,
+    bonus: modificador + proficiencia,
+    modo: modoDoTeste(opcoes),
+  };
 }
 
 function derivar(ficha: CharacterSheet): DerivedStats {
@@ -315,47 +343,31 @@ export function criarRulesetD20Medio(rng: Rng = cryptoRng): Ruleset {
 
     derivar,
 
-    resolverTeste(pedido: CheckRequest, ficha: CharacterSheet, opcoes: CheckOptions = {}): CheckResult {
-      const pericia = periciaDef(pedido.pericia);
-      const atributo = atributoDef(pericia.attribute);
-      const dificuldade = dificuldadeDef(pedido.dificuldade);
-      const derived = derivar(ficha);
+    prepararTeste,
 
-      const modo = modoDoTeste(opcoes);
+    resolverTeste(pedido: CheckRequest, ficha: CharacterSheet, opcoes: CheckOptions = {}): CheckResult {
+      const preparo = prepararTeste(pedido, ficha, opcoes);
       const usedRng = opcoes.rng ?? rng;
       const dados =
-        modo === 'normal'
+        preparo.modo === 'normal'
           ? [rolarD20(usedRng)]
           : [rolarD20(usedRng), rolarD20(usedRng)];
       const dado =
-        modo === 'vantagem'
+        preparo.modo === 'vantagem'
           ? Math.max(...dados)
-          : modo === 'desvantagem'
+          : preparo.modo === 'desvantagem'
             ? Math.min(...dados)
             : dados[0]!;
 
-      const modificador = derived.modificadores[atributo.id];
-      const proficiencia = ficha.periciasTreinadas.includes(pericia.id) ? derived.proficiencia : 0;
-      const bonus = modificador + proficiencia;
-      const total = dado + bonus;
-      const cd = cdParaDificuldade(dificuldade.id);
-
+      const total = dado + preparo.bonus;
       const critico = dado === 20 ? 'sucesso' : dado === 1 ? 'falha' : null;
-      const sucesso = dado === 20 ? true : dado === 1 ? false : total >= cd;
+      const sucesso = dado === 20 ? true : dado === 1 ? false : total >= preparo.cd;
 
       return {
-        pericia: pericia.id,
-        periciaLabel: pericia.label,
-        atributo: pericia.attribute,
-        dificuldade: dificuldade.id,
-        cd,
+        ...preparo,
         dados,
         dado,
-        modificador,
-        proficiencia,
-        bonus,
         total,
-        modo,
         sucesso,
         critico,
       };

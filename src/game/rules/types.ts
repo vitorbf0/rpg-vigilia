@@ -64,6 +64,21 @@ export interface CheckOptions {
 export type CheckMode = 'normal' | 'vantagem' | 'desvantagem';
 export type CriticalKind = 'sucesso' | 'falha' | null;
 
+/** Tudo o que o Ruleset deriva antes de rolar — exibido no cartão pré-rolagem. */
+export interface CheckPreparation {
+  pericia: SkillId;
+  periciaLabel: string;
+  atributo: AttributeId;
+  dificuldade: DifficultyId;
+  cd: number;
+  modificador: number;
+  /** Bônus de proficiência somado (0 quando não treinada). */
+  proficiencia: number;
+  /** modificador + proficiência. */
+  bonus: number;
+  modo: CheckMode;
+}
+
 export interface CheckResult {
   pericia: SkillId;
   periciaLabel: string;

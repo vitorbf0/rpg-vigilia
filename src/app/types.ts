@@ -12,10 +12,16 @@ export interface PendingAction {
 export type ModoTeste = 'normal' | 'economico';
 
 /**
- * Fases persistíveis do turno. `rolando` é apenas apresentação visual da UI
- * (animação do cartão enquanto a etapa de desfecho carrega), sem timers aqui.
+ * Fases persistíveis do turno. `pendente-rolagem` é a pausa em que o jogador
+ * dispara a rolagem do D20; a animação do cartão é só apresentação da UI, sem
+ * timers aqui.
  */
-export type FaseTurno = 'pendente-leitura' | 'pendente-desfecho' | 'completa' | 'erro';
+export type FaseTurno =
+  | 'pendente-leitura'
+  | 'pendente-rolagem'
+  | 'pendente-desfecho'
+  | 'completa'
+  | 'erro';
 
 export type EtapaTurno = 'leitura' | 'desfecho';
 

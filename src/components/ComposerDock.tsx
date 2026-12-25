@@ -3,7 +3,25 @@ import type { DmSuggestion } from '../ai/schema';
 import { skillTone } from '../lib/format';
 import { IconSend, IconSparkles } from './Icons';
 
-export type EtapaCarregamento = 'leitura' | 'desfecho';
+export type EtapaCarregamento =
+  | 'leitura'
+  | 'aguardando-rolagem'
+  | 'revelando-rolagem'
+  | 'desfecho';
+
+const ROTULOS_CARREGAMENTO: Record<EtapaCarregamento, string> = {
+  leitura: 'O Mestre está lendo a cena',
+  'aguardando-rolagem': 'Aguardando sua rolagem',
+  'revelando-rolagem': 'Resolvendo o teste',
+  desfecho: 'O Mestre está narrando o desfecho',
+};
+
+const DICAS_CARREGAMENTO: Record<EtapaCarregamento, string> = {
+  leitura: 'Aguarde a resposta para enviar outra ação.',
+  'aguardando-rolagem': 'Role o D20 para continuar.',
+  'revelando-rolagem': 'O Ruleset está resolvendo o teste; aguarde o resultado.',
+  desfecho: 'A rolagem já foi feita; aguarde o desfecho para enviar outra ação.',
+};
 
 interface ComposerDockProps {
   suggestions: DmSuggestion[];
@@ -76,13 +94,13 @@ export function ComposerDock({
   };
 
   const showMasterLabel = suggestionsSource === 'master' || isLoading;
-  const loadingLabel =
-    loadingStage === 'desfecho' ? 'O Mestre está narrando o desfecho' : 'O Mestre está lendo a cena';
-  const label = isLoading ? loadingLabel : showMasterLabel ? 'Sugestões do Mestre' : 'Por onde começar';
-  const hint = isLoading
-    ? loadingStage === 'desfecho'
-      ? 'A rolagem já foi feita; aguarde o desfecho para enviar outra ação.'
-      : 'Aguarde a resposta para enviar outra ação.'
+  const label = loadingStage
+    ? ROTULOS_CARREGAMENTO[loadingStage]
+    : showMasterLabel
+      ? 'Sugestões do Mestre'
+      : 'Por onde começar';
+  const hint = loadingStage
+    ? DICAS_CARREGAMENTO[loadingStage]
     : hasKey
       ? 'Enter envia · Shift+Enter quebra linha'
       : 'Sua ação fica guardada enquanto você configura a chave.';

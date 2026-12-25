@@ -136,6 +136,33 @@ async function enviarAcao(user: ReturnType<typeof userEvent.setup>, texto: strin
   await user.click(screen.getByRole('button', { name: 'Enviar ação ao Mestre' }));
 }
 
+async function rolarDado(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: /^Rolar D20 de / }));
+}
+
+async function pularRevelacao(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'Pular animação' }));
+}
+
+function stubMatchMedia({
+  compact = false,
+  reduceMotion = false,
+}: { compact?: boolean; reduceMotion?: boolean } = {}) {
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes('prefers-reduced-motion') ? reduceMotion : compact,
+      media: query,
+      onchange: null,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  );
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((res) => {
@@ -156,23 +183,28 @@ function regiaoLive(): HTMLElement {
   return document.querySelector<HTMLElement>('.sr-only[role="status"]') as HTMLElement;
 }
 
+/** Texto integral da prosa do Mestre (atravessa spans do destaque narrativo). */
+function prosaMestre(): string[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('.master-prose p')).map(
+    (paragrafo) => paragrafo.textContent ?? '',
+  );
+}
+
+function prosaContem(trecho: string | RegExp): boolean {
+  return prosaMestre().some((texto) =>
+    typeof trecho === 'string' ? texto.includes(trecho) : trecho.test(texto),
+  );
+}
+
+async function aguardarProsa(trecho: string | RegExp): Promise<void> {
+  await waitFor(() => expect(prosaContem(trecho)).toBe(true));
+}
+
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
-  // jsdom usa viewport 1024px; fixa o layout desktop para os testes de App.
-  vi.stubGlobal(
-    'matchMedia',
-    vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  );
+  // jsdom usa viewport 1024px; fixa o layout desktop e movimento normal para os testes de App.
+  stubMatchMedia();
 });
 
 afterEach(() => {
@@ -210,8 +242,33 @@ describe('App — Mesa de prova', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
-    expect(await screen.findByText(/Odila continua secando o copo/)).toBeInTheDocument();
-    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    await aguardarProsa(/Odila continua secando o copo/);
+    // Leitura com teste pausa antes de rolar ou chamar o desfecho.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(rolagem).not.toHaveBeenCalled();
+    const proposta = cartoesDeRolagem()[0] as HTMLElement;
+    expect(proposta).toHaveAttribute('data-roll-state', 'proposta');
+    expect(within(proposta).getByText('Teste proposto')).toBeInTheDocument();
+    expect(within(proposta).getByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' })).toBeInTheDocument();
+    expect(screen.getByText('Aguardando sua rolagem')).toBeInTheDocument();
+    expect(screen.getByText('Role o D20 para continuar.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Digo que não saio daqui sem uma resposta/ })).not.toBeInTheDocument();
+    expect(regiaoLive()).toHaveTextContent('Teste proposto de Persuasão, CD 13. Role o D20 para continuar.');
+    expect(prosaContem('Odila solta o ar devagar')).toBe(false);
+
+    await rolarDado(user);
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const emRevelacao = cartoesDeRolagem()[0] as HTMLElement;
+    expect(emRevelacao).toHaveAttribute('data-roll-state', 'resultado');
+    expect(emRevelacao).toHaveAttribute('data-reveal-stage', 'dado');
+    expect(within(emRevelacao).getByRole('button', { name: 'Pular animação' })).toBeInTheDocument();
+    expect(screen.getByText('Resolvendo o teste')).toBeInTheDocument();
+    expect(screen.getByText('O Ruleset está resolvendo o teste; aguarde o resultado.')).toBeInTheDocument();
+    expect(regiaoLive()).not.toHaveTextContent('Teste de Persuasão resolvido');
+
+    await pularRevelacao(user);
+    await aguardarProsa(/Odila solta o ar devagar/);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [url, init] = fetchMock.mock.calls[0] ?? [];
@@ -266,7 +323,7 @@ describe('App — Mesa de prova', () => {
     // Privacidade: por padrão a chave fica só em sessionStorage.
     expect(window.sessionStorage.getItem(AI_STORAGE_KEYS.session)).toContain(GEMINI_CONFIG.apiKey);
     expect(window.localStorage.getItem(AI_STORAGE_KEYS.local)).toBeNull();
-  });
+  }, 15_000);
 
   it('JSON fora do contrato dispara um reparo; se falhar de novo, mostra erro sem rolar nada e permite tentar novamente', async () => {
     const user = userEvent.setup();
@@ -301,10 +358,17 @@ describe('App — Mesa de prova', () => {
 
     await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }));
 
-    expect(await screen.findByText(/Odila continua secando o copo/)).toBeInTheDocument();
-    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    await aguardarProsa(/Odila continua secando o copo/);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(etapaDoPedido(fetchMock.mock.calls[2]?.[1])).toBe('leitura');
+    expect(rolagem).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' })).toBeInTheDocument();
+
+    await rolarDado(user);
+    await pularRevelacao(user);
+
+    await aguardarProsa(/Odila solta o ar devagar/);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(etapaDoPedido(fetchMock.mock.calls[3]?.[1])).toBe('desfecho');
     expect(rolagem).toHaveBeenCalledTimes(1);
     expect(cartoesDeRolagem()).toHaveLength(1);
@@ -502,7 +566,7 @@ describe('App — turno completo (Fase 1B)', () => {
     await createViajante(user);
     await enviarAcao(user, 'Deixo uma moeda de prata no balcão.');
 
-    expect(await screen.findByText(/Você deixa a moeda de prata no balcão/)).toBeInTheDocument();
+    await aguardarProsa(/Você deixa a moeda de prata no balcão/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(etapaDoPedido(fetchMock.mock.calls[0]?.[1])).toBe('leitura');
     expect(rolagem).not.toHaveBeenCalled();
@@ -530,15 +594,28 @@ describe('App — turno completo (Fase 1B)', () => {
     await createViajante(user);
     await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
 
-    expect(await screen.findByText(/Odila continua secando o copo/)).toBeInTheDocument();
-    await waitFor(() => expect(cartoesDeRolagem()).toHaveLength(1));
+    await aguardarProsa(/Odila continua secando o copo/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(rolagem).not.toHaveBeenCalled();
+
+    await rolarDado(user);
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cartoesDeRolagem()[0]).toHaveAttribute('data-reveal-stage', 'dado');
+    expect(screen.getByRole('button', { name: 'Pular animação' })).toBeInTheDocument();
+
+    await pularRevelacao(user);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     const cartao = cartoesDeRolagem()[0] as HTMLElement;
+    expect(cartao).toHaveAttribute('data-reveal-stage', 'fim');
     expect(within(cartao).getByText('Sucesso')).toBeInTheDocument();
     expect(within(cartao).getByText('d20 19')).toBeInTheDocument();
     expect(within(cartao).getByText(/total 18 — Sucesso\./)).toBeInTheDocument();
     expect(within(cartao).getByText('O Mestre está narrando o desfecho…')).toBeInTheDocument();
+    expect(within(cartao).queryByRole('button', { name: 'Pular animação' })).not.toBeInTheDocument();
     expect(rolagem).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(regiaoLive()).toHaveTextContent('Teste de Persuasão resolvido: total 18, sucesso.');
 
     // O compositor indica a etapa e bloqueia novo envio enquanto o desfecho não chega.
     expect(screen.getByText('O Mestre está narrando o desfecho')).toBeInTheDocument();
@@ -547,13 +624,13 @@ describe('App — turno completo (Fase 1B)', () => {
     ).toBeInTheDocument();
     await user.type(screen.getByLabelText('Sua ação'), 'Aguardo');
     expect(screen.getByRole('button', { name: 'Enviar ação ao Mestre' })).toBeDisabled();
-    expect(screen.queryByText(/Odila solta o ar devagar/)).not.toBeInTheDocument();
+    expect(prosaContem('Odila solta o ar devagar')).toBe(false);
 
     await act(async () => {
       pendente.resolve(geminiHttpResponse(VALID_OUTCOME));
     });
 
-    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    await aguardarProsa(/Odila solta o ar devagar/);
     expect(screen.queryByText('O Mestre está narrando o desfecho…')).not.toBeInTheDocument();
     expect(screen.queryByText(/narrando o desfecho/)).not.toBeInTheDocument();
     expect(within(cartoesDeRolagem()[0] as HTMLElement).getByText('Sucesso')).toBeInTheDocument();
@@ -566,6 +643,7 @@ describe('App — turno completo (Fase 1B)', () => {
     seedSession();
     const rolagem = fixarDados(2);
     let falhou = false;
+    const retryPendente = deferred<Response>();
     const fetchMock = stubGemini((etapa) => {
       if (etapa === 'leitura') {
         return geminiHttpResponse(VALID_DECISION);
@@ -577,12 +655,15 @@ describe('App — turno completo (Fase 1B)', () => {
           429,
         );
       }
-      return geminiHttpResponse(VALID_OUTCOME);
+      return retryPendente.promise;
     });
 
     render(<App />);
     await createViajante(user);
     await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+    expect(await screen.findByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' })).toBeInTheDocument();
+    await rolarDado(user);
+    await pularRevelacao(user);
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('O limite gratuito do Google Gemini foi atingido.');
@@ -596,6 +677,8 @@ describe('App — turno completo (Fase 1B)', () => {
     // A rolagem e o cartão continuam visíveis; sugestões vêm da leitura.
     expect(cartoesDeRolagem()).toHaveLength(1);
     const cartaoAntes = cartoesDeRolagem()[0] as HTMLElement;
+    expect(cartaoAntes).toHaveAttribute('data-reveal-stage', 'fim');
+    expect(within(cartaoAntes).queryByRole('button', { name: 'Pular animação' })).not.toBeInTheDocument();
     expect(within(cartaoAntes).getByText('d20 3')).toBeInTheDocument();
     expect(within(cartaoAntes).getByText(/total 2 — Falha\./)).toBeInTheDocument();
     expect(rolagem).toHaveBeenCalledTimes(1);
@@ -603,11 +686,22 @@ describe('App — turno completo (Fase 1B)', () => {
     // O resultado mecânico já foi anunciado mesmo com a falha no desfecho.
     expect(regiaoLive()).toHaveTextContent('Teste de Persuasão resolvido: total 2, falha.');
     expect(screen.getByText('Reparo no pano que ela usa para secar as mãos.')).toBeInTheDocument();
-    expect(screen.queryByText(/Odila solta o ar devagar/)).not.toBeInTheDocument();
+    expect(prosaContem('Odila solta o ar devagar')).toBe(false);
 
     await user.click(within(alert).getByRole('button', { name: 'Tentar novamente' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+    // O retry retoma direto no desfecho: sem animação, sem botão de pular e sem rerrolar.
+    const cartaoDuranteRetry = cartoesDeRolagem()[0] as HTMLElement;
+    expect(cartaoDuranteRetry).toHaveAttribute('data-reveal-stage', 'fim');
+    expect(within(cartaoDuranteRetry).queryByRole('button', { name: 'Pular animação' })).not.toBeInTheDocument();
+    expect(within(cartaoDuranteRetry).getByText('O Mestre está narrando o desfecho…')).toBeInTheDocument();
+    expect(rolagem).toHaveBeenCalledTimes(1);
 
-    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    await act(async () => {
+      retryPendente.resolve(geminiHttpResponse(VALID_OUTCOME));
+    });
+
+    await aguardarProsa(/Odila solta o ar devagar/);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     // Retry refaz só o desfecho: 3 chamadas no total e nenhuma rolagem nova.
     expect(fetchMock).toHaveBeenCalledTimes(3);
@@ -652,13 +746,16 @@ describe('App — turno completo (Fase 1B)', () => {
     render(<App />);
     await createViajante(user);
     await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+    await screen.findByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' });
+    await rolarDado(user);
+    await pularRevelacao(user);
     await screen.findByRole('alert');
     expect(cartoesDeRolagem()).toHaveLength(1);
 
     // Sem tentar de novo, o jogador segue com outra ação.
     await enviarAcao(user, 'Dou as costas e saio sem esperar resposta.');
 
-    expect(await screen.findByText(/Você deixa a moeda de prata no balcão/)).toBeInTheDocument();
+    await aguardarProsa(/Você deixa a moeda de prata no balcão/);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(rolagem).toHaveBeenCalledTimes(1);
     expect(turnos()).toHaveLength(2);
@@ -694,9 +791,12 @@ describe('App — turno completo (Fase 1B)', () => {
     render(<App />);
     await createViajante(user);
 
-    // Turno 1 no modo normal (padrão): 2 chamadas e desfecho narrado.
+    // Turno 1 no modo normal (padrão): pausa, rolagem do jogador, 2 chamadas e desfecho narrado.
     await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
-    expect(await screen.findByText(/Odila solta o ar devagar/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' })).toBeInTheDocument();
+    await rolarDado(user);
+    await pularRevelacao(user);
+    await aguardarProsa(/Odila solta o ar devagar/);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(screen.getByText('2 chamadas')).toBeInTheDocument();
     expect(document.querySelector('.meta-economy')).toBeNull();
@@ -715,14 +815,27 @@ describe('App — turno completo (Fase 1B)', () => {
     expect(window.localStorage.getItem(PREFS_STORAGE_KEY)).toBe('{"modoEconomico":true}');
     expect(document.querySelector('.mode-badge')).toHaveTextContent('Modo econômico');
 
-    // Turno 2 no modo econômico: 1 chamada, rolagem do Ruleset e sugestões da leitura.
+    // Turno 2 no modo econômico: leitura pausa, rolagem local e 1 chamada no total.
     await enviarAcao(user, 'Deixo uma moeda de prata no balcão.');
     await waitFor(() => expect(turnos()).toHaveLength(2));
     await waitFor(() => expect(cartoesDeRolagem()).toHaveLength(2));
+    const propostaEconomica = cartoesDeRolagem()[1] as HTMLElement;
+    expect(propostaEconomica).toHaveAttribute('data-roll-state', 'proposta');
     expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(rolagem).toHaveBeenCalledTimes(1);
+
+    await rolarDado(user);
     expect(rolagem).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(cartoesDeRolagem()[1]).toHaveAttribute('data-reveal-stage', 'dado');
+    const emRevelacaoEconomica = cartoesDeRolagem()[1] as HTMLElement;
+    expect(within(emRevelacaoEconomica).getByRole('button', { name: 'Pular animação' })).toBeInTheDocument();
+    expect(document.querySelector('.meta-economy')).toBeNull();
+
+    await pularRevelacao(user);
+    expect(cartoesDeRolagem()[1]).toHaveAttribute('data-reveal-stage', 'fim');
     // Nenhum desfecho novo foi narrado: o texto de VALID_OUTCOME aparece só no turno 1.
-    expect(screen.getAllByText(/Odila solta o ar devagar/)).toHaveLength(1);
+    expect(prosaMestre().filter((texto) => texto.includes('Odila solta o ar devagar'))).toHaveLength(1);
 
     const [primeiro, segundo] = turnos() as [HTMLElement, HTMLElement];
     // O turno anterior continua com os metadados e a fase congelados no modo normal.
@@ -749,5 +862,101 @@ describe('App — turno completo (Fase 1B)', () => {
     render(<App />);
     await createViajante(user);
     expect(document.querySelector('.mode-badge')).toHaveTextContent('Modo econômico');
+  });
+
+  it('com prefers-reduced-motion entrega resultado e desfecho sem animação nem botão de pular', async () => {
+    stubMatchMedia({ reduceMotion: true });
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(18);
+    const fetchMock = stubGemini((etapa) =>
+      geminiHttpResponse(etapa === 'desfecho' ? VALID_OUTCOME : VALID_DECISION),
+    );
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+    expect(await screen.findByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' })).toBeInTheDocument();
+
+    await rolarDado(user);
+
+    expect(screen.queryByRole('button', { name: 'Pular animação' })).not.toBeInTheDocument();
+    await aguardarProsa(/Odila solta o ar devagar/);
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const cartao = cartoesDeRolagem()[0] as HTMLElement;
+    expect(cartao).toHaveAttribute('data-reveal-stage', 'fim');
+    expect(within(cartao).getByText('Sucesso')).toBeInTheDocument();
+    expect(within(cartao).getByText('d20 19')).toBeInTheDocument();
+    expect(regiaoLive()).toHaveTextContent('Desfecho narrado pelo Mestre.');
+  });
+
+  it('clique duplo no botão de rolar produz uma única rolagem e uma única chamada de desfecho', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(2);
+    const fetchMock = stubGemini((etapa) =>
+      geminiHttpResponse(etapa === 'desfecho' ? VALID_OUTCOME : VALID_DECISION),
+    );
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+    const botao = await screen.findByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' });
+
+    act(() => {
+      botao.click();
+      botao.click();
+    });
+
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(cartoesDeRolagem()).toHaveLength(1);
+    expect(cartoesDeRolagem()[0]).toHaveAttribute('data-roll-state', 'resultado');
+
+    await pularRevelacao(user);
+
+    await aguardarProsa(/Odila solta o ar devagar/);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(rolagem).toHaveBeenCalledTimes(1);
+  });
+
+  it('destaca nomes canônicos na prosa do Mestre com o léxico do mundo e da ficha', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    fixarDados(18);
+    const decisaoComNomes = {
+      ...VALID_DECISION,
+      narracao:
+        'Odila para de secar o copo e encara Viajante. Lá fora, o sino da mina range uma vez.',
+    };
+    const desfechoComNomes = {
+      ...VALID_OUTCOME,
+      narracao:
+        'Viajante sustenta o olhar. Odila solta o ar devagar e pousa o copo sobre o balcão.',
+    };
+    stubGemini((etapa) =>
+      geminiHttpResponse(etapa === 'desfecho' ? desfechoComNomes : decisaoComNomes),
+    );
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Pergunto a Odila quem está pagando.');
+    expect(
+      await screen.findByRole('button', { name: 'Rolar D20 de Persuasão, CD 13' }),
+    ).toBeInTheDocument();
+    await rolarDado(user);
+    await pularRevelacao(user);
+    await aguardarProsa(/Odila solta o ar devagar/);
+
+    const jogador = Array.from(
+      document.querySelectorAll<HTMLElement>('.master-prose .entity--jogador'),
+    );
+    expect(jogador.map((elemento) => elemento.textContent)).toEqual(['Viajante', 'Viajante']);
+    const pessoa = Array.from(document.querySelectorAll<HTMLElement>('.master-prose .entity--pessoa'));
+    expect(pessoa.map((elemento) => elemento.textContent)).toEqual(['Odila', 'Odila']);
+    const saber = Array.from(document.querySelectorAll<HTMLElement>('.master-prose .entity--saber'));
+    expect(saber.map((elemento) => elemento.textContent)).toEqual(['o sino da mina']);
+    expect(screen.getByText('Legenda de destaques')).toBeInTheDocument();
   });
 });

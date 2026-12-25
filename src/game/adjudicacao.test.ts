@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fichaViajantePlaceholder } from './__fixtures__/characterFixture';
-import { adjudicarTeste, resumirTeste } from './adjudicacao';
+import { adjudicarTeste, prepararAdjudicacao, resumirTeste } from './adjudicacao';
 import { criarRulesetD20Medio } from './rules/d20Medio';
 import type { CheckRequest, EfeitoMecanico, Rng } from './rules/types';
 import type { CampaignState } from './schema';
@@ -124,6 +124,29 @@ describe('adjudicarTeste', () => {
     expect(resolucao.efeitosAplicados).toEqual(efeitos);
     expect(proximo.personagem?.pvAtual).toBe(19);
     expect(estado.personagem?.pvAtual).toBe(21);
+  });
+
+  it('prepara o teste sem consumir RNG, com os mesmos campos do resultado', () => {
+    const ruleset = criarRulesetD20Medio(fixedRng());
+    const estado = estadoBase();
+
+    const preparo = prepararAdjudicacao(ruleset, PEDIDO, estado);
+
+    expect(preparo).toEqual({
+      pericia: 'percepcao',
+      periciaLabel: 'Percepção',
+      atributo: 'sab',
+      dificuldade: 'media',
+      cd: 13,
+      modificador: 2,
+      proficiencia: 2,
+      bonus: 4,
+      modo: 'normal',
+    });
+    expect(prepararAdjudicacao(ruleset, PEDIDO, estado, { vantagens: 1 }).modo).toBe('vantagem');
+    expect(prepararAdjudicacao(ruleset, PEDIDO, estado, { desvantagens: 1 }).modo).toBe('desvantagem');
+    expect(prepararAdjudicacao(ruleset, PEDIDO, estado, { vantagens: 2, desvantagens: 2 }).modo).toBe('normal');
+    expect(() => prepararAdjudicacao(ruleset, PEDIDO, { ...estado, personagem: null })).toThrow(/personagem/i);
   });
 
   it('suporta vantagem e desvantagem decididas fora da IA, com padrão normal', () => {

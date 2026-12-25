@@ -1,11 +1,22 @@
-import type { RefObject } from 'react';
+import { Fragment, type RefObject } from 'react';
 import type { AIErrorCode } from '../ai/errors';
 import type { ChronicleTurn, TurnErrorInfo, TurnMeta } from '../app/types';
-import { placeholderAdventure, placeholderWorld } from '../content/placeholderWorld';
+import {
+  placeholderAdventure,
+  placeholderWorld,
+  placeholderWorldBundle,
+} from '../content/placeholderWorld';
+import {
+  CATEGORIAS_DESTAQUE,
+  criarLexicoDestaque,
+  destacarNarracao,
+  type LexicoDestaque,
+} from '../game/destaqueNarrativo';
+import type { CheckPreparation, CheckRequest } from '../game/rules/types';
 import { formatLatency, skillTone } from '../lib/format';
 import { BrandMark } from './BrandMark';
 import { IconAlert, IconBook, IconKey, IconRetry, IconShieldCheck } from './Icons';
-import { RollCard } from './RollCard';
+import { RollCard, RollProposal } from './RollCard';
 
 interface ChronicleProps {
   turns: ChronicleTurn[];
@@ -14,8 +25,15 @@ interface ChronicleProps {
   latestTurnId: string | null;
   onOpenSettings: () => void;
   onRetry: (turnId: string) => void;
+  onRoll: (turnId: string) => void;
+  onRevealEnd: (turnId: string) => void;
+  prepararTeste: (pedido: CheckRequest) => CheckPreparation;
+  rollingTurnId: string | null;
+  lexicoDestaque?: LexicoDestaque;
   feedRef: RefObject<HTMLDivElement | null>;
 }
+
+const LEXICO_PADRAO = criarLexicoDestaque({ bundle: placeholderWorldBundle, personagem: null });
 
 const NON_RETRYABLE: ReadonlySet<AIErrorCode> = new Set([
   'invalid_key',
@@ -32,13 +50,48 @@ function paragraphsOf(text: string): string[] {
     .filter(Boolean);
 }
 
-function Prose({ text }: { text: string }) {
+function Prose({ text, lexico }: { text: string; lexico: LexicoDestaque }) {
   return (
     <div className="master-prose">
       {paragraphsOf(text).map((paragraph, index) => (
-        <p key={index}>{paragraph}</p>
+        <p key={index}>
+          {destacarNarracao(paragraph, lexico).map((segmento, parte) =>
+            segmento.categoria ? (
+              <span
+                key={parte}
+                className={`entity entity--${segmento.categoria}`}
+                data-categoria={segmento.categoria}
+              >
+                {segmento.texto}
+              </span>
+            ) : (
+              <Fragment key={parte}>{segmento.texto}</Fragment>
+            ),
+          )}
+        </p>
       ))}
     </div>
+  );
+}
+
+function EntityLegend() {
+  return (
+    <details className="entity-legend">
+      <summary>Legenda de destaques</summary>
+      <p className="entity-legend-note">
+        A narração do Mestre destaca nomes canônicos do mundo e da sua ficha. A marcação é local e serve
+        só para leitura.
+      </p>
+      <ul className="entity-legend-list">
+        {CATEGORIAS_DESTAQUE.map((categoria) => (
+          <li key={categoria.id} className={`entity-legend-item entity--${categoria.id}`}>
+            <span className="entity-legend-swatch" aria-hidden="true" />
+            <span className="entity-legend-label">{categoria.rotulo}</span>
+            <span className="entity-legend-desc">{categoria.descricao}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -204,20 +257,33 @@ function TurnEntry({
   turn,
   busy,
   isLatest,
+  rolling,
+  lexico,
   onRetry,
   onOpenSettings,
+  onRoll,
+  onRevealEnd,
+  prepararTeste,
 }: {
   turn: ChronicleTurn;
   busy: boolean;
   isLatest: boolean;
+  rolling: boolean;
+  lexico: LexicoDestaque;
   onRetry: (turnId: string) => void;
   onOpenSettings: () => void;
+  onRoll: (turnId: string) => void;
+  onRevealEnd: (turnId: string) => void;
+  prepararTeste: (pedido: CheckRequest) => CheckPreparation;
 }) {
   const tagLabel = turn.tag ?? 'Ação livre';
   const tagTone = skillTone(tagLabel);
   const hasDecision = Boolean(turn.decision);
   const pendingOutcome = turn.phase === 'pendente-desfecho';
   const showError = turn.phase === 'erro' && Boolean(turn.error);
+  const revealing = rolling && Boolean(turn.resolution);
+  const waitingRoll =
+    turn.phase === 'pendente-rolagem' && Boolean(turn.decision?.teste_proposto) && !turn.resolution;
 
   return (
     <article className="turn" aria-label="Seu turno na mesa">
@@ -243,15 +309,31 @@ function TurnEntry({
             <span>Mestre</span>
           </div>
 
-          <Prose text={turn.decision.narracao} />
+          <Prose text={turn.decision.narracao} lexico={lexico} />
 
-          {turn.resolution && (
-            <RollCard resolution={turn.resolution} mode={turn.mode} pendingOutcome={pendingOutcome} />
+          {waitingRoll && turn.decision.teste_proposto && (
+            <RollProposal
+              preparation={prepararTeste(turn.decision.teste_proposto)}
+              onRoll={() => onRoll(turn.id)}
+            />
           )}
 
-          {turn.outcome && <Prose text={turn.outcome.narracao} />}
+          {turn.resolution && (
+            <RollCard
+              resolution={turn.resolution}
+              mode={turn.mode}
+              pendingOutcome={pendingOutcome && !revealing}
+              revealing={revealing}
+              seed={turn.id}
+              onRevealEnd={() => onRevealEnd(turn.id)}
+            />
+          )}
 
-          {turn.phase === 'completa' && turn.meta && <TurnMetaLine meta={turn.meta} mode={turn.mode} />}
+          {turn.outcome && <Prose text={turn.outcome.narracao} lexico={lexico} />}
+
+          {turn.phase === 'completa' && turn.meta && !revealing && (
+            <TurnMetaLine meta={turn.meta} mode={turn.mode} />
+          )}
         </div>
       )}
 
@@ -276,10 +358,17 @@ export function Chronicle({
   latestTurnId,
   onOpenSettings,
   onRetry,
+  onRoll,
+  onRevealEnd,
+  prepararTeste,
+  rollingTurnId,
+  lexicoDestaque,
   feedRef,
 }: ChronicleProps) {
+  const lexico = lexicoDestaque ?? LEXICO_PADRAO;
   const scene =
     placeholderWorld.locais.find((location) => location.id === 'taberna-corvo-torto') ?? placeholderWorld.locais[0];
+  const hasMasterProse = turns.some((turn) => Boolean(turn.decision || turn.outcome));
 
   return (
     <div className="chronicle-feed" ref={feedRef} tabIndex={0} aria-label="Crônica da mesa de prova">
@@ -308,6 +397,8 @@ export function Chronicle({
           ))}
         </div>
 
+        {hasMasterProse && <EntityLegend />}
+
         {!hasConfig && turns.length === 0 && <SetupCard onOpenSettings={onOpenSettings} />}
 
         {turns.map((turn) => (
@@ -316,8 +407,13 @@ export function Chronicle({
             turn={turn}
             busy={busy}
             isLatest={turn.id === latestTurnId}
+            rolling={rollingTurnId === turn.id}
+            lexico={lexico}
             onRetry={onRetry}
             onOpenSettings={onOpenSettings}
+            onRoll={onRoll}
+            onRevealEnd={onRevealEnd}
+            prepararTeste={prepararTeste}
           />
         ))}
 

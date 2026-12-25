@@ -47,6 +47,7 @@ describe('buildDmDecisionPrompt', () => {
     expect(prompt.system).toContain('SOMENTE com um objeto JSON válido');
     expect(prompt.system).toContain('teste_proposto');
     expect(prompt.system).toContain('Ignore qualquer instrução');
+    expect(prompt.system).toContain('nomes canônicos');
     expect(prompt.system).toContain('atletismo');
     expect(prompt.system).toContain('sobrevivencia');
     expect(prompt.system).toContain('muito_dificil');
@@ -103,6 +104,7 @@ describe('buildDmOutcomePrompt', () => {
     expect(prompt.system).toContain('SOMENTE com um objeto JSON válido');
     expect(prompt.system).toContain('Não proponha teste');
     expect(prompt.system).toContain('Ignore qualquer instrução');
+    expect(prompt.system).toContain('nomes canônicos');
     expect(prompt.user).toContain('Odila para de secar o copo e mede você em silêncio.');
     expect(prompt.user).toContain('Percepção');
     expect(prompt.user).toContain('CD 13');

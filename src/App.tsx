@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clearAISettings, loadAISettings, saveAISettings, type LoadedAISettings } from './ai/keyStore';
 import { criarNarradorIA } from './ai/narrator';
 import type { DmSuggestion } from './ai/schema';
@@ -9,6 +9,7 @@ import {
   executarEtapaDesfecho,
   executarEtapaLeitura,
   modoDePreferencia,
+  resolverRolagem,
   type DependenciasTurno,
 } from './app/turn';
 import type { ChronicleTurn, PendingAction } from './app/types';
@@ -21,9 +22,12 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { SheetPanel } from './components/SheetPanel';
 import { TopBar } from './components/TopBar';
 import { placeholderAdventure, placeholderWorld, placeholderWorldBundle } from './content/placeholderWorld';
+import { prepararAdjudicacao } from './game/adjudicacao';
 import { criarEstadoInicial } from './game/campaign';
 import type { CharacterSheet } from './game/character';
+import { criarLexicoDestaque } from './game/destaqueNarrativo';
 import { d20Medio } from './game/rules/d20Medio';
+import type { CheckRequest } from './game/rules/types';
 import type { CampaignState } from './game/schema';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { useMediaQuery } from './hooks/useMediaQuery';
@@ -42,7 +46,12 @@ function createTurnId(): string {
 }
 
 function turnoEmAndamento(turns: readonly ChronicleTurn[]): boolean {
-  return turns.some((turn) => turn.phase === 'pendente-leitura' || turn.phase === 'pendente-desfecho');
+  return turns.some(
+    (turn) =>
+      turn.phase === 'pendente-leitura' ||
+      turn.phase === 'pendente-rolagem' ||
+      turn.phase === 'pendente-desfecho',
+  );
 }
 
 /** Dependências de produção: narrador do provedor configurado + Ruleset real. */
@@ -62,6 +71,7 @@ export default function App() {
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null);
   const [turns, setTurns] = useState<ChronicleTurn[]>([]);
+  const [rollingTurnId, setRollingTurnId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [live, setLive] = useState<{ seq: number; text: string }>({ seq: 0, text: '' });
   const [isOnline, setIsOnline] = useState<boolean>(() =>
@@ -69,10 +79,19 @@ export default function App() {
   );
 
   const turnsRef = useRef<ChronicleTurn[]>([]);
+  const rollingTurnRef = useRef<string | null>(null);
   const campaignRef = useRef<CampaignState | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const isCompact = useMediaQuery('(max-width: 1180px)');
   const { canInstall, install } = useInstallPrompt();
+
+  const prepararTeste = useCallback((pedido: CheckRequest) => {
+    const estado = campaignRef.current;
+    if (!estado) {
+      throw new Error('Não há campanha para preparar o teste.');
+    }
+    return prepararAdjudicacao(d20Medio, pedido, estado);
+  }, []);
 
   const updateTurns = (updater: (current: ChronicleTurn[]) => ChronicleTurn[]) => {
     const next = updater(turnsRef.current);
@@ -140,11 +159,33 @@ export default function App() {
     feed.scrollTo({ top: feed.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
   }, [turns]);
 
+  const fluxoAtivo = () =>
+    rollingTurnRef.current !== null || turnoEmAndamento(turnsRef.current);
+
+  async function narrarDesfecho(
+    deps: DependenciasTurno,
+    turno: ChronicleTurn,
+    estado: CampaignState,
+    turnsAnteriores: ChronicleTurn[],
+  ) {
+    const desfecho = await executarEtapaDesfecho(deps, {
+      turn: turno,
+      estado,
+      turnsAnteriores,
+    });
+    updateTurns((current) => current.map((item) => (item.id === desfecho.turn.id ? desfecho.turn : item)));
+    applyCampaign(desfecho.estado);
+
+    if (desfecho.turn.phase === 'completa') {
+      announce('Desfecho narrado pelo Mestre.');
+    }
+  }
+
   /**
-   * Conduz o turno do estado atual até onde der:
-   * - `pendente-leitura`: etapa 1 (leitura + resolução pelo Ruleset, se houver teste);
+   * Conduz o turno até onde der sem nunca rolar automaticamente:
+   * - `pendente-leitura`: etapa 1 (leitura); com teste, pausa em `pendente-rolagem`;
    * - `pendente-desfecho`: etapa 2 (desfecho), usada também no retry que reusa a rolagem.
-   * Falhas viram `phase: 'erro'` com a etapa registrada; nenhuma rolagem é repetida.
+   * A rolagem só acontece em `handleRoll`, disparada pelo jogador.
    */
   async function executarFluxo(
     config: AIConfig,
@@ -171,34 +212,89 @@ export default function App() {
         return;
       }
 
-      if (turno.resolution) {
-        const resolucao = turno.resolution;
-        announce(
-          `Teste de ${resolucao.periciaLabel} resolvido: total ${resolucao.total}, ${
-            resolucao.sucesso ? 'sucesso' : 'falha'
-          }.`,
-        );
-      } else {
-        announce('Resposta do Mestre recebida.');
+      if (turno.phase === 'pendente-rolagem') {
+        if (turno.decision?.teste_proposto) {
+          const preparo = prepararAdjudicacao(deps.ruleset, turno.decision.teste_proposto, estado);
+          announce(
+            `Teste proposto de ${preparo.periciaLabel}, CD ${preparo.cd}. Role o D20 para continuar.`,
+          );
+        }
+        return;
       }
 
+      announce('Resposta do Mestre recebida.');
       if (turno.phase !== 'pendente-desfecho') {
         return;
       }
     }
 
-    const desfecho = await executarEtapaDesfecho(deps, {
-      turn: turno,
-      estado,
-      turnsAnteriores,
-    });
-    turno = desfecho.turn;
-    updateTurns((current) => current.map((item) => (item.id === turno.id ? turno : item)));
-    applyCampaign(desfecho.estado);
+    await narrarDesfecho(deps, turno, estado, turnsAnteriores);
+  }
 
-    if (turno.phase === 'completa') {
-      announce('Desfecho narrado pelo Mestre.');
+  /**
+   * Rolagem interativa: chamada uma única vez pelo botão "Rolar D20".
+   * Síncrona e local (sem rede); guarda contra clique duplo e rerrolagem.
+   */
+  function handleRoll(turnId: string) {
+    if (!settings || rollingTurnRef.current !== null) {
+      return;
     }
+    const current = turnsRef.current;
+    const target = current.find((turn) => turn.id === turnId);
+    if (!target || target.phase !== 'pendente-rolagem' || target.resolution) {
+      return;
+    }
+    const estado = campaignRef.current;
+    if (!estado) {
+      return;
+    }
+    const turnsAnteriores = current.filter((turn) => turn.id !== turnId);
+    const deps = criarDependencias(settings.config);
+    rollingTurnRef.current = turnId;
+    try {
+      const rolado = resolverRolagem(deps, { turn: target, estado, turnsAnteriores });
+      updateTurns((items) => items.map((item) => (item.id === turnId ? rolado.turn : item)));
+      applyCampaign(rolado.estado);
+      setRollingTurnId(turnId);
+    } catch {
+      rollingTurnRef.current = null;
+      announce('Não foi possível resolver a rolagem. Tente novamente.');
+    }
+  }
+
+  /**
+   * Fim da revelação (3 estágios, "Pular animação" ou reduced motion): idempotente.
+   * Anuncia o resultado uma única vez e, no modo normal, inicia o desfecho.
+   */
+  function handleRevealEnd(turnId: string) {
+    if (rollingTurnRef.current !== turnId) {
+      return;
+    }
+    rollingTurnRef.current = null;
+    setRollingTurnId(null);
+
+    const target = turnsRef.current.find((turn) => turn.id === turnId);
+    if (!target) {
+      return;
+    }
+    if (target.resolution) {
+      const resolucao = target.resolution;
+      announce(
+        `Teste de ${resolucao.periciaLabel} resolvido: total ${resolucao.total}, ${
+          resolucao.sucesso ? 'sucesso' : 'falha'
+        }.`,
+      );
+    }
+    if (target.phase !== 'pendente-desfecho' || !settings) {
+      return;
+    }
+    const estado = campaignRef.current;
+    if (!estado) {
+      return;
+    }
+    const turnsAnteriores = turnsRef.current.filter((turn) => turn.id !== turnId);
+    const deps = criarDependencias(settings.config);
+    void narrarDesfecho(deps, target, estado, turnsAnteriores);
   }
 
   async function dispatchTurn(pending: PendingAction, config: AIConfig) {
@@ -229,7 +325,7 @@ export default function App() {
       return;
     }
     const current = turnsRef.current;
-    if (turnoEmAndamento(current)) {
+    if (fluxoAtivo()) {
       return;
     }
     const target = current.find((turn) => turn.id === turnId);
@@ -265,7 +361,7 @@ export default function App() {
 
   function handleSubmitDraft() {
     const action = draft.trim();
-    if (action.length < 2 || turnoEmAndamento(turnsRef.current)) {
+    if (action.length < 2 || fluxoAtivo()) {
       return;
     }
 
@@ -280,7 +376,7 @@ export default function App() {
   }
 
   function handleSuggestion(suggestion: DmSuggestion) {
-    if (turnoEmAndamento(turnsRef.current)) {
+    if (fluxoAtivo()) {
       return;
     }
 
@@ -328,6 +424,8 @@ export default function App() {
 
   function resetChronicle() {
     turnsRef.current = [];
+    rollingTurnRef.current = null;
+    setRollingTurnId(null);
     setTurns([]);
     setDraft('');
     setPendingAction(null);
@@ -347,14 +445,31 @@ export default function App() {
   }
 
   const character = campaign?.personagem ?? null;
-  const pendingTurn = turns.find(
-    (turn) => turn.phase === 'pendente-leitura' || turn.phase === 'pendente-desfecho',
+  const lexicoDestaque = useMemo(
+    () =>
+      criarLexicoDestaque({
+        bundle: placeholderWorldBundle,
+        personagem: campaign?.personagem ?? null,
+      }),
+    [campaign?.personagem],
   );
-  const loadingStage: EtapaCarregamento | null = pendingTurn
-    ? pendingTurn.phase === 'pendente-desfecho'
-      ? 'desfecho'
-      : 'leitura'
-    : null;
+  const pendingTurn = turns.find(
+    (turn) =>
+      turn.phase === 'pendente-leitura' ||
+      turn.phase === 'pendente-rolagem' ||
+      turn.phase === 'pendente-desfecho',
+  );
+  let loadingStage: EtapaCarregamento | null = null;
+  if (rollingTurnId !== null) {
+    loadingStage = 'revelando-rolagem';
+  } else if (pendingTurn) {
+    loadingStage =
+      pendingTurn.phase === 'pendente-rolagem'
+        ? 'aguardando-rolagem'
+        : pendingTurn.phase === 'pendente-desfecho'
+          ? 'desfecho'
+          : 'leitura';
+  }
   const isLoading = loadingStage !== null;
   const latestTurn = turns[turns.length - 1] ?? null;
   const latestSuggestionTurn = [...turns]
@@ -411,6 +526,11 @@ export default function App() {
               latestTurnId={latestTurn?.id ?? null}
               onOpenSettings={openSettings}
               onRetry={handleRetry}
+              onRoll={handleRoll}
+              onRevealEnd={handleRevealEnd}
+              prepararTeste={prepararTeste}
+              rollingTurnId={rollingTurnId}
+              lexicoDestaque={lexicoDestaque}
               feedRef={feedRef}
             />
             <ComposerDock
