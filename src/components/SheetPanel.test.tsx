@@ -160,7 +160,7 @@ describe('SheetPanel — ficha viva e relações', () => {
     const escopo = within(historia);
     expect(escopo.getByText('Não informada.')).toBeInTheDocument();
     expect(escopo.getByText('Vale da Cinza')).toBeInTheDocument();
-    expect(escopo.getByText('Nenhum (lobo solitário).')).toBeInTheDocument();
+    expect(escopo.getByText('Nenhum.')).toBeInTheDocument();
     expect(within(panel).queryByText(/Classe personalizada/)).not.toBeInTheDocument();
     expect(within(panel).queryByText('Armas iniciais')).not.toBeInTheDocument();
     expect(within(panel).queryByText('Magias iniciais')).not.toBeInTheDocument();

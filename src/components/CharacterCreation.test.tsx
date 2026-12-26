@@ -2,7 +2,9 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { Rng } from '../game/rules/types';
 import {
   APARENCIAS_SUGERIDAS,
   COMPANHEIRO_SUGESTOES,
@@ -30,6 +32,34 @@ type User = ReturnType<typeof userEvent.setup>;
 const CLASSES = placeholderWorld.classesBase;
 const GUERREIRO = CLASSES.find((classe) => classe.id === 'guerreiro')!;
 const BATEDOR = CLASSES.find((classe) => classe.id === 'batedor')!;
+
+/** RNG determinístico: `roll` sempre 1 mantém a ordem original na primeira tiragem. */
+const RNG_ESTAVEL: Rng = { roll: () => 1 };
+
+function renderCreation(props: Partial<ComponentProps<typeof CharacterCreation>> = {}) {
+  return render(
+    <CharacterCreation onComplete={vi.fn()} rngSugestoes={RNG_ESTAVEL} {...props} />,
+  );
+}
+
+function nomesVisiveis(): string[] {
+  const grupo = screen.getByRole('group', { name: 'Nomes sugeridos' });
+  return within(grupo)
+    .getAllByRole('button')
+    .map((botao) => botao.textContent?.trim() ?? '')
+    .filter((texto) => (NOMES_SUGERIDOS as readonly string[]).includes(texto));
+}
+
+function cardsDoGrupo(nome: string): HTMLElement[] {
+  const grupo = screen.getByRole('group', { name: nome });
+  return Array.from(grupo.querySelectorAll<HTMLElement>('.suggestion-card'));
+}
+
+function textosDosCards(nome: string): string[] {
+  return cardsDoGrupo(nome).map(
+    (card) => card.querySelector('.suggestion-card-text')?.textContent ?? '',
+  );
+}
 
 const GEMINI_CONFIG: AIConfig = {
   provider: 'gemini',
@@ -128,7 +158,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
 
-    render(<CharacterCreation onComplete={onComplete} />);
+    renderCreation({ onComplete });
 
     expect(
       screen.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }),
@@ -154,7 +184,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
 
   it('valida cada passo antes de avançar e move o foco para o título ao avançar e voltar', async () => {
     const user = userEvent.setup();
-    render(<CharacterCreation onComplete={vi.fn()} />);
+    renderCreation();
 
     await continuar(user);
     expect(screen.getByRole('alert')).toHaveTextContent('Informe um nome de 2 a 40 caracteres.');
@@ -180,13 +210,15 @@ describe('CharacterCreation — wizard em 6 passos', () => {
 
   it('oferece chips de nome, gênero segmentado e sugestões de aparência com contador', async () => {
     const user = userEvent.setup();
-    render(<CharacterCreation onComplete={vi.fn()} />);
+    renderCreation();
 
-    for (const nome of NOMES_SUGERIDOS) {
-      expect(screen.getByRole('button', { name: nome })).toBeInTheDocument();
-    }
-    await user.click(screen.getByRole('button', { name: 'Helena' }));
-    expect(screen.getByLabelText('Nome')).toHaveValue('Helena');
+    const nomes = nomesVisiveis();
+    expect(nomes).toHaveLength(6);
+    expect(new Set(nomes).size).toBe(6);
+    expect(nomes.every((nome) => (NOMES_SUGERIDOS as readonly string[]).includes(nome))).toBe(true);
+    const primeiroNomeSugerido = nomes[0]!;
+    await user.click(screen.getByRole('button', { name: primeiroNomeSugerido }));
+    expect(screen.getByLabelText('Nome')).toHaveValue(primeiroNomeSugerido);
 
     await continuar(user);
     const genero = screen.getByRole('group', { name: 'Gênero' });
@@ -200,6 +232,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     const aparencia = screen.getByLabelText('Aparência');
     expect(aparencia).toHaveAttribute('maxlength', '250');
     expect(screen.getByText('0/250')).toBeInTheDocument();
+    expect(textosDosCards('Sugestões de aparência')).toHaveLength(3);
     await user.click(screen.getByRole('button', { name: 'Usar sugestão: Cansado do porto' }));
     expect(aparencia).toHaveValue(APARENCIA_ESCOLHIDA);
     expect(screen.getByText(`${APARENCIA_ESCOLHIDA.length}/250`)).toBeInTheDocument();
@@ -214,7 +247,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
 
   it('preenche a história com a sugestão clicável substituindo {nome} e aceita edição até 600', async () => {
     const user = userEvent.setup();
-    render(<CharacterCreation onComplete={vi.fn()} />);
+    renderCreation();
 
     await irAtePasso2(user, 'Bruna');
     await user.click(screen.getByRole('radio', { name: 'Mulher' }));
@@ -236,11 +269,12 @@ describe('CharacterCreation — wizard em 6 passos', () => {
 
   it('companheiro começa em nenhum e revela campos com placeholders e limites por tipo', async () => {
     const user = userEvent.setup();
-    render(<CharacterCreation onComplete={vi.fn()} />);
+    renderCreation();
 
     await irAtePasso4(user);
     expect(screen.getByRole('heading', { name: 'Quem viaja com você?' })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: 'Nenhum (lobo solitário)' })).toBeChecked();
+    expect(screen.getByRole('radio', { name: 'Nenhum' })).toBeChecked();
+    expect(screen.queryByText(/lobo solitário/)).not.toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Pessoa' })).not.toBeChecked();
     expect(screen.getByRole('radio', { name: 'Animal' })).not.toBeChecked();
     expect(screen.queryByLabelText('Nome do companheiro')).not.toBeInTheDocument();
@@ -249,18 +283,19 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     const nome = screen.getByLabelText('Nome do companheiro');
     const descricao = screen.getByLabelText('Descrição do companheiro');
     expect(nome).toHaveAttribute('placeholder', COMPANHEIRO_SUGESTOES.pessoa.placeholderNome);
+    expect(nome.getAttribute('placeholder')).not.toMatch(/Tia Rosa/i);
     expect(descricao).toHaveAttribute('placeholder', COMPANHEIRO_SUGESTOES.pessoa.placeholderDescricao);
     expect(descricao).toHaveAttribute('maxlength', '250');
 
     await continuar(user);
     expect(screen.getByRole('alert')).toHaveTextContent('Informe o nome do companheiro (2 a 40 caracteres).');
 
-    await user.type(nome, 'Tia Rosa');
+    await user.type(nome, 'Maren');
     await user.type(descricao, 'Cuida das ervas e das histórias.');
     expect(screen.getByText('32/250')).toBeInTheDocument();
 
     await user.click(screen.getByRole('radio', { name: 'Animal' }));
-    expect(screen.getByLabelText('Nome do companheiro')).toHaveValue('Tia Rosa');
+    expect(screen.getByLabelText('Nome do companheiro')).toHaveValue('Maren');
     expect(screen.getByLabelText('Descrição do companheiro')).toHaveAttribute(
       'placeholder',
       COMPANHEIRO_SUGESTOES.animal.placeholderDescricao,
@@ -270,9 +305,74 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     expect(screen.getByRole('heading', { name: 'Qual caminho você segue?' })).toHaveFocus();
   });
 
+  it('remove os textos de ajuda e sorteia novas sugestões de aparência e história sob demanda', async () => {
+    const user = userEvent.setup();
+    renderCreation();
+
+    await irAtePasso2(user, 'Bruna');
+    expect(
+      screen.queryByText('Detalhes que ajudam o Mestre a descrever você nas cenas. A aparência é opcional.'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Escolha como prefere se apresentar; “Não informar” é válido.'),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText('Opcional. O que alguém nota primeiro ao ver você.'),
+    ).not.toBeInTheDocument();
+
+    const aparenciasIniciais = textosDosCards('Sugestões de aparência');
+    expect(aparenciasIniciais).toHaveLength(3);
+    expect(new Set(aparenciasIniciais).size).toBe(3);
+    expect(aparenciasIniciais.every((texto) => APARENCIAS_SUGERIDAS.some((item) => item.texto === texto))).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Outras sugestões de aparência' }));
+    const aparenciasNovas = textosDosCards('Sugestões de aparência');
+    expect(aparenciasNovas).toHaveLength(3);
+    expect(aparenciasNovas).not.toEqual(aparenciasIniciais);
+    expect(screen.getByRole('status')).toHaveTextContent('Novas sugestões de aparência:');
+    expect(screen.getByLabelText('Aparência')).toHaveValue('');
+    await user.click(cardsDoGrupo('Sugestões de aparência')[0]!);
+    expect(screen.getByLabelText('Aparência')).toHaveValue(aparenciasNovas[0]!);
+    await user.click(screen.getByRole('radio', { name: 'Não informar' }));
+
+    await continuar(user);
+    const historiasIniciais = textosDosCards('Sugestões de história');
+    expect(historiasIniciais).toHaveLength(3);
+    expect(new Set(historiasIniciais).size).toBe(3);
+    expect(historiasIniciais.every((texto) => texto.includes('Bruna'))).toBe(true);
+    expect(historiasIniciais.join(' ')).not.toContain('{nome}');
+
+    await user.click(screen.getByRole('button', { name: 'Outras sugestões de história' }));
+    const historiasNovas = textosDosCards('Sugestões de história');
+    expect(historiasNovas).toHaveLength(3);
+    expect(historiasNovas).not.toEqual(historiasIniciais);
+    expect(historiasNovas.every((texto) => texto.includes('Bruna'))).toBe(true);
+    expect(screen.getByRole('status')).toHaveTextContent('Novas sugestões de história:');
+    expect(screen.getByLabelText('Origem e história')).toHaveValue('Vale da Cinza');
+    await user.click(cardsDoGrupo('Sugestões de história')[0]!);
+    expect(screen.getByLabelText('Origem e história')).toHaveValue(historiasNovas[0]!);
+  });
+
+  it('sortear novos nomes troca o subconjunto visível sem preencher o campo', async () => {
+    const user = userEvent.setup();
+    renderCreation();
+
+    const iniciais = nomesVisiveis();
+    expect(iniciais).toHaveLength(6);
+    await user.click(screen.getByRole('button', { name: 'Novos nomes' }));
+    const novas = nomesVisiveis();
+    expect(novas).toHaveLength(6);
+    expect(new Set(novas).size).toBe(6);
+    expect(novas).not.toEqual(iniciais);
+    expect(screen.getByLabelText('Nome')).toHaveValue('');
+    expect(screen.getByRole('status')).toHaveTextContent('Novos nomes:');
+    await user.click(screen.getByRole('button', { name: novas[0]! }));
+    expect(screen.getByLabelText('Nome')).toHaveValue(novas[0]!);
+  });
+
   it('mostra as quatro classes com FORTE/FRACO/draft, limita perícias e valida o passo', async () => {
     const user = userEvent.setup();
-    render(<CharacterCreation onComplete={vi.fn()} />);
+    renderCreation();
 
     await irAtePasso5(user);
     expect(screen.getByRole('heading', { name: 'Qual caminho você segue?' })).toBeInTheDocument();
@@ -318,7 +418,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
   it('cria a classe personalizada local, regenera variações e guarda o nome com a mecânica do pacote', async () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
-    render(<CharacterCreation onComplete={onComplete} />);
+    renderCreation({ onComplete });
 
     await irAtePasso5(user);
     await user.click(screen.getByRole('button', { name: 'Crie a sua' }));
@@ -368,7 +468,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
   it('revisa a ficha com distribuição automática, permite ajuste manual e cria o Guerreiro completo', async () => {
     const user = userEvent.setup();
     const onComplete = vi.fn();
-    render(<CharacterCreation onComplete={onComplete} />);
+    renderCreation({ onComplete });
 
     await criarGuerreiroCompleto(user);
     const tituloRevisao = screen.getByRole('heading', { name: 'Revise sua ficha' });
@@ -448,7 +548,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
 
   it('atualiza a prévia ao vivo durante os passos intermediários', async () => {
     const user = userEvent.setup();
-    render(<CharacterCreation onComplete={vi.fn()} />);
+    renderCreation();
 
     await irAtePasso5(user);
     const preview = screen.getByRole('complementary', { name: 'Prévia da ficha' });
@@ -462,7 +562,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
 
   it('sugere nomes locais de fantasia sem assistência de IA no passo 1', async () => {
     const user = userEvent.setup();
-    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+    renderCreation({ aiConfig: GEMINI_CONFIG });
 
     const grupo = screen.getByRole('group', { name: 'Nomes sugeridos' });
     expect(within(grupo).getAllByRole('button').length).toBeGreaterThanOrEqual(6);
@@ -475,7 +575,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     const user = userEvent.setup();
     const refinada = 'Olhos cinzentos e casaco de lã gasto, com postura de quem observa a porta.';
     const fetchMock = stubCreationFetch(() => geminiCreationResponse({ texto: refinada }));
-    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+    renderCreation({ aiConfig: GEMINI_CONFIG });
 
     await irAtePasso2(user, 'Bruna');
     const aparencia = screen.getByLabelText('Aparência');
@@ -507,7 +607,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
       }
       return geminiErrorResponse({ error: { message: 'API key not valid' } }, 400);
     });
-    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+    renderCreation({ aiConfig: GEMINI_CONFIG });
 
     await irAtePasso2(user, 'Bruna');
     const aparencia = screen.getByLabelText('Aparência');
@@ -531,7 +631,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     const refinada =
       'Bruna foi templária até abandonar a ordem, e chegou ao valo com uma pergunta guardada.';
     const fetchMock = stubCreationFetch(() => geminiCreationResponse({ texto: refinada }));
-    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+    renderCreation({ aiConfig: GEMINI_CONFIG });
 
     await irAtePasso3(user, 'Bruna');
     const historia = screen.getByLabelText('Origem e história');
@@ -560,7 +660,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
       magiasIniciais: ['Flecha de luz'],
     };
     const fetchMock = stubCreationFetch(() => geminiCreationResponse(propostaIA));
-    render(<CharacterCreation onComplete={onComplete} aiConfig={GEMINI_CONFIG} />);
+    renderCreation({ onComplete, aiConfig: GEMINI_CONFIG });
 
     await irAtePasso5(user, 'Bruna');
     await user.click(screen.getByRole('button', { name: 'Crie a sua' }));
@@ -616,14 +716,14 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    const { unmount } = render(<CharacterCreation onComplete={vi.fn()} />);
+    const { unmount } = renderCreation();
     await irAtePasso2(user, 'Bruna');
     expect(screen.getByText(/A IA é opcional\. Sem uma chave configurada/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Interpretar aparência com IA' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Usar sugestão: Cansado do porto' })).toBeInTheDocument();
     unmount();
 
-    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} isOnline={false} />);
+    renderCreation({ aiConfig: GEMINI_CONFIG, isOnline: false });
     await irAtePasso2(user, 'Bruna');
     expect(screen.getByText(/Você está offline\. A assistência de IA precisa de conexão/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Interpretar aparência com IA' })).not.toBeInTheDocument();
@@ -635,7 +735,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
   it('oferece abrir as configurações de IA quando ainda não há chave', async () => {
     const user = userEvent.setup();
     const onOpenSettings = vi.fn();
-    render(<CharacterCreation onComplete={vi.fn()} onOpenSettings={onOpenSettings} />);
+    renderCreation({ onOpenSettings });
 
     await irAtePasso2(user, 'Bruna');
     await user.click(screen.getByRole('button', { name: 'Configurar IA' }));

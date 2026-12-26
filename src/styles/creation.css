@@ -515,6 +515,23 @@
   outline-offset: 2px;
 }
 
+.chip-shuffle {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  color: var(--brass-200);
+}
+
+.suggestion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.suggestion-actions .btn svg {
+  font-size: 15px;
+}
+
 .segmented-fieldset {
   display: flex;
   flex-direction: column;

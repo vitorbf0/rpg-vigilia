@@ -50,7 +50,7 @@ function characterInitial(name: string): string {
 
 function rotuloCompanheiro(companheiro: CharacterSheet['companheiro']): string {
   if (!companheiro) {
-    return 'Nenhum (lobo solitário).';
+    return 'Nenhum.';
   }
   const tipo = companheiro.tipo === 'pessoa' ? 'Pessoa' : 'Animal';
   const descricao = companheiro.descricao.trim();

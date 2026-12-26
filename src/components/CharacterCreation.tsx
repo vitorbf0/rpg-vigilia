@@ -12,7 +12,13 @@ import {
   EXEMPLOS_CLASSE_PERSONALIZADA,
   HISTORIAS_SUGERIDAS,
   NOMES_SUGERIDOS,
+  QUANTIDADE_APARENCIAS_SUGERIDAS,
+  QUANTIDADE_HISTORIAS_SUGERIDAS,
+  QUANTIDADE_NOMES_SUGERIDOS,
   preencherSugestaoHistoria,
+  sortearSemRepetir,
+  type SugestaoAparencia,
+  type SugestaoHistoria,
 } from '../content/creationSuggestions';
 import { placeholderWorld } from '../content/placeholderWorld';
 import {
@@ -52,6 +58,7 @@ import {
   type AttributeId,
   type SkillId,
 } from '../game/rules';
+import type { Rng } from '../game/rules/types';
 import { IconAlert, IconCheck, IconD20, IconInfo, IconShieldCheck, IconSparkles } from './Icons';
 
 interface CharacterCreationProps {
@@ -60,6 +67,8 @@ interface CharacterCreationProps {
   aiConfig?: AIConfig | null;
   isOnline?: boolean;
   onOpenSettings?: () => void;
+  /** RNG cosmético das sugestões (injetável em testes; nunca alimenta regras). */
+  rngSugestoes?: Rng;
 }
 
 interface AssistenciaErro {
@@ -152,7 +161,7 @@ interface PassoConfig {
   id: PassoId;
   curto: string;
   titulo: string;
-  descricao: string;
+  descricao?: string;
   campos: readonly CampoValidacaoCriacao[];
 }
 
@@ -168,7 +177,6 @@ const PASSOS: readonly PassoConfig[] = [
     id: 'descricao',
     curto: 'Descrição',
     titulo: 'Como você se apresenta?',
-    descricao: 'Detalhes que ajudam o Mestre a descrever você nas cenas. A aparência é opcional.',
     campos: ['genero', 'aparencia'],
   },
   {
@@ -223,7 +231,7 @@ function montarContextoNarrativo(rascunho: RascunhoPersonagem): string {
 
 function rotuloCompanheiro(companheiro: CompanheiroRascunho | null): string {
   if (!companheiro) {
-    return 'Nenhum (lobo solitário)';
+    return 'Nenhum';
   }
   const tipo = companheiro.tipo === 'pessoa' ? 'Pessoa' : 'Animal';
   const nome = companheiro.nome.trim() || 'sem nome';
@@ -236,6 +244,7 @@ export function CharacterCreation({
   aiConfig = null,
   isOnline = true,
   onOpenSettings,
+  rngSugestoes,
 }: CharacterCreationProps) {
   const [rascunho, setRascunho] = useState<RascunhoPersonagem>(() => rascunhoVazio());
   const [passoIndex, setPassoIndex] = useState(0);
@@ -247,6 +256,18 @@ export function CharacterCreation({
   const [iaAparencia, setIaAparencia] = useState<AssistenciaEstado<string>>(criarAssistenciaInicial);
   const [iaHistoria, setIaHistoria] = useState<AssistenciaEstado<string>>(criarAssistenciaInicial);
   const [iaClasse, setIaClasse] = useState<AssistenciaEstado<ClassePersonalizada>>(criarAssistenciaInicial);
+  const [nomesSorteados, setNomesSorteados] = useState<string[]>(() =>
+    sortearSemRepetir([...NOMES_SUGERIDOS], QUANTIDADE_NOMES_SUGERIDOS, { rng: rngSugestoes }),
+  );
+  const [aparenciasSorteadas, setAparenciasSorteadas] = useState<SugestaoAparencia[]>(() =>
+    sortearSemRepetir(APARENCIAS_SUGERIDAS, QUANTIDADE_APARENCIAS_SUGERIDAS, { rng: rngSugestoes }),
+  );
+  const [historiasSorteadas, setHistoriasSorteadas] = useState<SugestaoHistoria[]>(() =>
+    sortearSemRepetir(HISTORIAS_SUGERIDAS, QUANTIDADE_HISTORIAS_SUGERIDAS, { rng: rngSugestoes }),
+  );
+  const [anuncioNomes, setAnuncioNomes] = useState('');
+  const [anuncioAparencia, setAnuncioAparencia] = useState('');
+  const [anuncioHistoria, setAnuncioHistoria] = useState('');
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const errorSummaryRef = useRef<HTMLDivElement>(null);
@@ -411,6 +432,37 @@ export function CharacterCreation({
       return;
     }
     onComplete(criarFicha(rascunho, placeholderWorld));
+  }
+
+  function sortearNomes() {
+    const proximos = sortearSemRepetir([...NOMES_SUGERIDOS], QUANTIDADE_NOMES_SUGERIDOS, {
+      rng: rngSugestoes,
+      anterior: nomesSorteados,
+    });
+    setNomesSorteados(proximos);
+    setAnuncioNomes(`Novos nomes: ${proximos.join(', ')}.`);
+  }
+
+  function sortearAparencias() {
+    const proximas = sortearSemRepetir(APARENCIAS_SUGERIDAS, QUANTIDADE_APARENCIAS_SUGERIDAS, {
+      rng: rngSugestoes,
+      anterior: aparenciasSorteadas,
+    });
+    setAparenciasSorteadas(proximas);
+    setAnuncioAparencia(
+      `Novas sugestões de aparência: ${proximas.map((sugestao) => sugestao.rotulo).join(', ')}.`,
+    );
+  }
+
+  function sortearHistorias() {
+    const proximas = sortearSemRepetir(HISTORIAS_SUGERIDAS, QUANTIDADE_HISTORIAS_SUGERIDAS, {
+      rng: rngSugestoes,
+      anterior: historiasSorteadas,
+    });
+    setHistoriasSorteadas(proximas);
+    setAnuncioHistoria(
+      `Novas sugestões de história: ${proximas.map((sugestao) => sugestao.rotulo).join(', ')}.`,
+    );
   }
 
   function atualizarNome(nome: string) {
@@ -798,7 +850,7 @@ export function CharacterCreation({
                   <h2 id={`creation-${passo.id}-title`} ref={headingRef} tabIndex={-1}>
                     {passo.titulo}
                   </h2>
-                  <p>{passo.descricao}</p>
+                  {passo.descricao && <p>{passo.descricao}</p>}
                 </div>
               </header>
 
@@ -825,7 +877,7 @@ export function CharacterCreation({
 
                   <div className="choice-chips" role="group" aria-label="Nomes sugeridos">
                     <span className="choice-chips-label">Sugestões:</span>
-                    {NOMES_SUGERIDOS.map((nome) => (
+                    {nomesSorteados.map((nome) => (
                       <button
                         key={nome}
                         type="button"
@@ -835,6 +887,12 @@ export function CharacterCreation({
                         {nome}
                       </button>
                     ))}
+                    <button type="button" className="chip-suggestion chip-shuffle" onClick={sortearNomes}>
+                      Novos nomes
+                    </button>
+                    <span className="sr-only" role="status">
+                      {anuncioNomes}
+                    </span>
                   </div>
                 </div>
               )}
@@ -864,7 +922,6 @@ export function CharacterCreation({
                         );
                       })}
                     </div>
-                    <p className="field-hint">Escolha como prefere se apresentar; “Não informar” é válido.</p>
                   </fieldset>
 
                   <div className="folio-field">
@@ -878,12 +935,9 @@ export function CharacterCreation({
                       rows={4}
                       placeholder="Ex.: Olhos cinzentos, casaco de lã gasto e o hábito de observar a porta."
                       aria-invalid={temErro('aparencia') ? true : undefined}
-                      aria-describedby={descritoPor('aparencia', 'hint-aparencia')}
+                      aria-describedby={temErro('aparencia') ? 'creation-step-errors' : undefined}
                     />
                     <div className="field-meta">
-                      <p className="field-hint" id="hint-aparencia">
-                        Opcional. O que alguém nota primeiro ao ver você.
-                      </p>
                       <span className="char-counter" aria-hidden="true">
                         {rascunho.aparencia.length}/{LIMITE_APARENCIA}
                       </span>
@@ -961,7 +1015,7 @@ export function CharacterCreation({
                   </section>
 
                   <div className="suggestion-grid" role="group" aria-label="Sugestões de aparência">
-                    {APARENCIAS_SUGERIDAS.map((sugestao) => (
+                    {aparenciasSorteadas.map((sugestao) => (
                       <button
                         key={sugestao.id}
                         type="button"
@@ -974,6 +1028,20 @@ export function CharacterCreation({
                         <span className="suggestion-card-text">{sugestao.texto}</span>
                       </button>
                     ))}
+                  </div>
+                  <div className="suggestion-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={sortearAparencias}
+                      aria-label="Outras sugestões de aparência"
+                    >
+                      <IconSparkles aria-hidden="true" />
+                      Outras sugestões
+                    </button>
+                    <span className="sr-only" role="status">
+                      {anuncioAparencia}
+                    </span>
                   </div>
                 </div>
               )}
@@ -1075,7 +1143,7 @@ export function CharacterCreation({
                   </section>
 
                   <div className="suggestion-grid" role="group" aria-label="Sugestões de história">
-                    {HISTORIAS_SUGERIDAS.map((sugestao) => (
+                    {historiasSorteadas.map((sugestao) => (
                       <button
                         key={sugestao.id}
                         type="button"
@@ -1092,6 +1160,20 @@ export function CharacterCreation({
                         </span>
                       </button>
                     ))}
+                  </div>
+                  <div className="suggestion-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={sortearHistorias}
+                      aria-label="Outras sugestões de história"
+                    >
+                      <IconSparkles aria-hidden="true" />
+                      Outras sugestões
+                    </button>
+                    <span className="sr-only" role="status">
+                      {anuncioHistoria}
+                    </span>
                   </div>
                 </div>
               )}
@@ -1112,7 +1194,7 @@ export function CharacterCreation({
                           onChange={selecionarSemCompanheiro}
                           className="segmented-input"
                         />
-                        <span>Nenhum (lobo solitário)</span>
+                        <span>Nenhum</span>
                       </label>
                       {COMPANHEIRO_TIPOS.map((tipo) => {
                         const selecionado = rascunho.companheiro?.tipo === tipo.id;
