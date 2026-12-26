@@ -497,6 +497,54 @@ export function distribuirAtributosAutomaticamente(
   return atributos;
 }
 
+export type DirecaoPermutaAtributo = 'aumentar' | 'diminuir';
+
+export interface PermutaAtributo {
+  atributos: RascunhoPersonagem['atributos'];
+  atributoOrigem: AttributeId;
+  atributoDestino: AttributeId;
+  valorOrigemAnterior: number;
+  valorDestinoAnterior: number;
+}
+
+/**
+ * Ajuste manual por `−`/`+` (1B.4): permuta o valor do atributo com o vizinho
+ * imediatamente acima (`aumentar`) ou abaixo (`diminuir`) no array padrão
+ * [15, 14, 13, 12, 10, 8]. Nunca sai do array: retorna `null` nos extremos
+ * (15 no topo, 8 na base) ou quando os atributos não formam o array. Puro:
+ * não muta a entrada.
+ */
+export function permutarAtributoNoArray(
+  atributos: RascunhoPersonagem['atributos'],
+  atributoId: AttributeId,
+  direcao: DirecaoPermutaAtributo,
+): PermutaAtributo | null {
+  const atual = atributos[atributoId];
+  if (atual === null || atual === undefined) {
+    return null;
+  }
+  const indiceAtual = ARRAY_PADRAO_ATRIBUTOS.indexOf(atual as (typeof ARRAY_PADRAO_ATRIBUTOS)[number]);
+  if (indiceAtual < 0) {
+    return null;
+  }
+  const indiceVizinho = direcao === 'aumentar' ? indiceAtual - 1 : indiceAtual + 1;
+  if (indiceVizinho < 0 || indiceVizinho >= ARRAY_PADRAO_ATRIBUTOS.length) {
+    return null;
+  }
+  const valorVizinho = ARRAY_PADRAO_ATRIBUTOS[indiceVizinho]!;
+  const destino = ATRIBUTO_IDS.find((id) => id !== atributoId && atributos[id] === valorVizinho);
+  if (!destino) {
+    return null;
+  }
+  return {
+    atributos: { ...atributos, [atributoId]: valorVizinho, [destino]: atual },
+    atributoOrigem: atributoId,
+    atributoDestino: destino,
+    valorOrigemAnterior: atual,
+    valorDestinoAnterior: valorVizinho,
+  };
+}
+
 /* -------------------------------------------------------------------------- */
 /* Classe personalizada local (Q-015; mecânica própria só na Fase 3/F3-04)    */
 /* -------------------------------------------------------------------------- */

@@ -15,6 +15,7 @@ import {
   criarFicha,
   distribuirAtributosAutomaticamente,
   gerarClassePersonalizada,
+  permutarAtributoNoArray,
   rascunhoViajante,
   rascunhoVazio,
   validarRascunho,
@@ -511,6 +512,57 @@ describe('distribuição automática de atributos', () => {
         expect(validarRascunho(rascunho, CLASSES), `${classe.id} / ${contexto}`).toEqual([]);
       }
     }
+  });
+});
+
+describe('permuta manual de atributos no array padrão', () => {
+  const base = { for: 15, des: 14, con: 13, int: 12, sab: 10, car: 8 };
+
+  it('troca o valor com o vizinho imediatamente acima ou abaixo sem mutar a entrada', () => {
+    const copia = { ...base };
+    const aumentou = permutarAtributoNoArray(base, 'des', 'aumentar');
+    expect(base).toEqual(copia);
+    expect(aumentou).toEqual({
+      atributos: { for: 14, des: 15, con: 13, int: 12, sab: 10, car: 8 },
+      atributoOrigem: 'des',
+      atributoDestino: 'for',
+      valorOrigemAnterior: 14,
+      valorDestinoAnterior: 15,
+    });
+
+    const diminuiu = permutarAtributoNoArray(base, 'des', 'diminuir');
+    expect(diminuiu).toEqual({
+      atributos: { for: 15, des: 13, con: 14, int: 12, sab: 10, car: 8 },
+      atributoOrigem: 'des',
+      atributoDestino: 'con',
+      valorOrigemAnterior: 14,
+      valorDestinoAnterior: 13,
+    });
+
+    const menor = permutarAtributoNoArray(base, 'car', 'aumentar');
+    expect(menor?.atributos).toEqual({ for: 15, des: 14, con: 13, int: 12, sab: 8, car: 10 });
+    expect(menor?.atributoDestino).toBe('sab');
+  });
+
+  it('não permite passar dos extremos (15 no topo, 8 na base) e ignora atributos fora do array', () => {
+    expect(permutarAtributoNoArray(base, 'for', 'aumentar')).toBeNull();
+    expect(permutarAtributoNoArray(base, 'car', 'diminuir')).toBeNull();
+    expect(
+      permutarAtributoNoArray({ ...base, for: null }, 'for', 'diminuir'),
+    ).toBeNull();
+    expect(
+      permutarAtributoNoArray({ ...base, for: 16, des: 15 }, 'for', 'diminuir'),
+    ).toBeNull();
+    expect(
+      permutarAtributoNoArray({ for: 15, des: null, con: null, int: null, sab: null, car: null }, 'for', 'diminuir'),
+    ).toBeNull();
+  });
+
+  it('aplicar a direção oposta restaura exatamente a distribuição original', () => {
+    const desceu = permutarAtributoNoArray(base, 'for', 'diminuir');
+    expect(desceu?.atributos).toEqual({ for: 14, des: 15, con: 13, int: 12, sab: 10, car: 8 });
+    const voltou = permutarAtributoNoArray(desceu!.atributos, 'for', 'aumentar');
+    expect(voltou?.atributos).toEqual(base);
   });
 });
 

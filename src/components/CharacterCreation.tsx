@@ -34,6 +34,8 @@ import {
   criarFicha,
   distribuirAtributosAutomaticamente,
   gerarClassePersonalizada,
+  permutarAtributoNoArray,
+  type DirecaoPermutaAtributo,
   rascunhoViajante,
   rascunhoVazio,
   validarRascunho,
@@ -209,7 +211,6 @@ const PASSOS: readonly PassoConfig[] = [
   },
 ];
 
-const VALORES_ARRAY = [...ARRAY_PADRAO_ATRIBUTOS];
 const TOTAL_PASSOS = PASSOS.length;
 
 function primeiroNome(nome: string): string {
@@ -270,6 +271,7 @@ export function CharacterCreation({
   const [anuncioNomes, setAnuncioNomes] = useState('');
   const [anuncioAparencia, setAnuncioAparencia] = useState('');
   const [anuncioHistoria, setAnuncioHistoria] = useState('');
+  const [anuncioAtributos, setAnuncioAtributos] = useState('');
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const errorSummaryRef = useRef<HTMLDivElement>(null);
@@ -719,25 +721,17 @@ export function CharacterCreation({
     limparErrosCampos('pericias');
   }
 
-  function selecionarAtributoManual(atributoId: AttributeId, bruto: string) {
-    if (bruto === '') {
+  function ajustarAtributoManual(atributoId: AttributeId, direcao: DirecaoPermutaAtributo) {
+    const permuta = permutarAtributoNoArray(rascunho.atributos, atributoId, direcao);
+    if (!permuta) {
       return;
     }
-    const valor = Number(bruto);
-    if (Number.isNaN(valor)) {
-      return;
-    }
+    const rotulo = (id: AttributeId) => atributoDef(id).label;
     setAjusteManualAtributos(true);
-    setRascunho((atual) => {
-      const atributos = { ...atual.atributos };
-      const dono = ATRIBUTOS.find((item) => item.id !== atributoId && atributos[item.id] === valor)?.id;
-      const anterior = atributos[atributoId];
-      atributos[atributoId] = valor;
-      if (dono && anterior !== null) {
-        atributos[dono] = anterior;
-      }
-      return { ...atual, atributos };
-    });
+    setRascunho((atual) => ({ ...atual, atributos: permuta.atributos }));
+    setAnuncioAtributos(
+      `${rotulo(permuta.atributoOrigem)}: ${permuta.valorOrigemAnterior} → ${permuta.valorDestinoAnterior}; ${rotulo(permuta.atributoDestino)}: ${permuta.valorDestinoAnterior} → ${permuta.valorOrigemAnterior}.`,
+    );
     limparErrosCampos('atributos');
   }
 
@@ -1736,37 +1730,51 @@ export function CharacterCreation({
                     </div>
                     <p className="array-note">
                       Array padrão: <strong>15, 14, 13, 12, 10, 8</strong>. O atributo-chave recebe 15; o
-                      contexto da sua história ajuda a ordenar os demais. Trocar um valor permuta com o
-                      atributo que já o usa.
+                      contexto da sua história ajuda a ordenar os demais. Use <strong>−</strong> ou{' '}
+                      <strong>+</strong> para trocar um valor com o vizinho imediatamente acima ou abaixo no
+                      array.
                     </p>
                     <div className="attribute-grid">
                       {ATRIBUTOS.map((atributo) => {
                         const valor = rascunho.atributos[atributo.id];
                         const modificador = modificadores[atributo.id];
                         const ehChave = classeSelecionada?.mecanica.atributoChave === atributo.id;
+                        const indice = valor === null ? -1 : ARRAY_PADRAO_ATRIBUTOS.indexOf(valor as (typeof ARRAY_PADRAO_ATRIBUTOS)[number]);
+                        const podeAumentar = indice > 0;
+                        const podeDiminuir = indice >= 0 && indice < ARRAY_PADRAO_ATRIBUTOS.length - 1;
                         return (
                           <div className={`attribute-row ${ehChave ? 'is-key' : ''}`} key={atributo.id}>
-                            <label htmlFor={`attr-${atributo.id}`} className="attribute-label">
+                            <span className="attribute-label">
                               <span className="attribute-name">{atributo.label}</span>
                               <span className="attribute-short" aria-hidden="true">
                                 {atributo.short}
                               </span>
-                            </label>
+                            </span>
                             <div className="attribute-control">
-                              <select
-                                id={`attr-${atributo.id}`}
-                                className="attribute-select"
-                                aria-label={atributo.label}
-                                value={valor === null ? '' : String(valor)}
-                                onChange={(event) => selecionarAtributoManual(atributo.id, event.target.value)}
+                              <button
+                                type="button"
+                                className="attribute-step"
+                                onClick={() => ajustarAtributoManual(atributo.id, 'diminuir')}
+                                disabled={!podeDiminuir}
+                                aria-label={`Diminuir ${atributo.label}`}
                               >
-                                <option value="">—</option>
-                                {VALORES_ARRAY.map((opcao) => (
-                                  <option key={opcao} value={String(opcao)}>
-                                    {opcao}
-                                  </option>
-                                ))}
-                              </select>
+                                <span aria-hidden="true">−</span>
+                              </button>
+                              <span
+                                className="attribute-value"
+                                aria-label={`Valor de ${atributo.label}`}
+                              >
+                                {valor === null ? '—' : valor}
+                              </span>
+                              <button
+                                type="button"
+                                className="attribute-step"
+                                onClick={() => ajustarAtributoManual(atributo.id, 'aumentar')}
+                                disabled={!podeAumentar}
+                                aria-label={`Aumentar ${atributo.label}`}
+                              >
+                                <span aria-hidden="true">+</span>
+                              </button>
                               <span
                                 className={`attribute-mod ${
                                   modificador === null ? 'is-empty' : modificador < 0 ? 'is-negative' : ''
@@ -1785,6 +1793,9 @@ export function CharacterCreation({
                         );
                       })}
                     </div>
+                    <span className="sr-only" role="status">
+                      {anuncioAtributos}
+                    </span>
                   </section>
                 </div>
               )}
