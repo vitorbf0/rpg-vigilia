@@ -665,6 +665,56 @@
   font-weight: 700;
 }
 
+.roll-total-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px dashed var(--line-soft);
+  border-radius: 9px;
+  background: rgba(7, 11, 20, 0.28);
+  font-size: 12.5px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+}
+
+.roll-equation {
+  color: var(--parchment-100);
+  font-weight: 700;
+}
+
+.roll-margin {
+  font-weight: 600;
+}
+
+.roll-margin.is-success {
+  color: var(--sage-300);
+}
+
+.roll-margin.is-failure {
+  color: var(--ember-300);
+}
+
+.roll-verdict.is-critico {
+  box-shadow: 0 0 0 3px rgba(209, 169, 97, 0.12);
+}
+
+.roll-verdict-phrase {
+  margin: 0;
+  color: var(--parchment-100);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-wrap: pretty;
+  animation: roll-reveal-pop 0.32s var(--ease-out) both;
+}
+
+.roll-verdict-phrase.is-critico {
+  color: var(--brass-200);
+}
+
 .roll-critical {
   display: inline-flex;
   width: fit-content;
@@ -1569,6 +1619,7 @@
   .roll-die,
   .roll-dice.is-rolling .roll-die-face,
   .roll-reveal-value,
+  .roll-verdict-phrase,
   .roll-pending-dots i {
     animation: none !important;
   }

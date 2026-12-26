@@ -6,22 +6,99 @@ import { formatarModificador } from '../game/rules/catalog';
 import type { CheckPreparation } from '../game/rules/types';
 import { useMediaQuery } from '../hooks/useMediaQuery';
 import { skillTone } from '../lib/format';
-import { IconAlert, IconCheck, IconD20 } from './Icons';
+import { IconAlert, IconCheck, IconD20, IconSparkles } from './Icons';
 
-/** Duração de cada estágio da revelação (ms). A soma é o tempo total do reveal. */
+/**
+ * Duração de cada estágio da revelação (ms): dado → modificador → total →
+ * veredito. A soma é o tempo total do reveal, cerca de 10% mais longo que na 1B.
+ */
 export const REVEAL_TIMINGS = {
-  dado: 700,
-  modificador: 550,
-  veredito: 450,
+  dado: 770,
+  modificador: 600,
+  total: 500,
+  veredito: 550,
 } as const;
 
 export const REVEAL_TOTAL_MS =
-  REVEAL_TIMINGS.dado + REVEAL_TIMINGS.modificador + REVEAL_TIMINGS.veredito;
+  REVEAL_TIMINGS.dado +
+  REVEAL_TIMINGS.modificador +
+  REVEAL_TIMINGS.total +
+  REVEAL_TIMINGS.veredito;
 
 /** Teto de segurança para aba em segundo plano, onde timers podem ser estrangulados. */
-export const REVEAL_MAX_MS = 2600;
+export const REVEAL_MAX_MS = 3400;
 
-type RevealStage = 'dado' | 'modificador' | 'veredito' | 'fim';
+type RevealStage = 'dado' | 'modificador' | 'total' | 'veredito' | 'fim';
+
+export interface VereditoTeste {
+  /** Selo textual (nunca depende só de cor). */
+  selo: 'Sucesso' | 'Falha';
+  /** Frase determinística e bem-humorada conforme a margem ou o crítico natural. */
+  frase: string;
+  icone: 'check' | 'alerta' | 'faisca';
+  variacao: 'critico' | 'folgado' | 'confortavel' | 'apertado' | 'quase' | 'errou' | 'longe';
+}
+
+/**
+ * Veredito mais divertido (1B.4): pura apresentação determinística derivada do
+ * resultado do Ruleset — não altera número, margem, sucesso nem crítico.
+ */
+export function descreverVereditoTeste(
+  resolution: Pick<ResolucaoTeste, 'total' | 'cd' | 'sucesso' | 'critico'>,
+): VereditoTeste {
+  const selo = resolution.sucesso ? 'Sucesso' : 'Falha';
+  if (resolution.critico === 'sucesso') {
+    return {
+      selo,
+      frase: 'Vinte natural! O destino bateu palmas para você.',
+      icone: 'faisca',
+      variacao: 'critico',
+    };
+  }
+  if (resolution.critico === 'falha') {
+    return {
+      selo,
+      frase: 'Um natural… e não dos bons. O dado tropeçou feio.',
+      icone: 'alerta',
+      variacao: 'critico',
+    };
+  }
+  const margem = resolution.total - resolution.cd;
+  if (resolution.sucesso) {
+    if (margem >= 8) {
+      return { selo, frase: 'Tirou de letra, sem nem suar.', icone: 'check', variacao: 'folgado' };
+    }
+    if (margem >= 4) {
+      return { selo, frase: 'Firme e sem sustos.', icone: 'check', variacao: 'confortavel' };
+    }
+    if (margem === 0) {
+      return {
+        selo,
+        frase: 'Bateu a CD na risca, no limite do fio.',
+        icone: 'check',
+        variacao: 'apertado',
+      };
+    }
+    return { selo, frase: 'Por pouco! Passou raspando.', icone: 'check', variacao: 'apertado' };
+  }
+  if (margem >= -3) {
+    return { selo, frase: 'Quase! Faltou só um empurrãozinho.', icone: 'alerta', variacao: 'quase' };
+  }
+  if (margem >= -7) {
+    return { selo, frase: 'Ficou pelo caminho — a próxima é sua.', icone: 'alerta', variacao: 'errou' };
+  }
+  return { selo, frase: 'Dessa vez não deu nem para esquentar.', icone: 'alerta', variacao: 'longe' };
+}
+
+function IconeVeredito({ icone }: { icone: VereditoTeste['icone'] }) {
+  if (icone === 'faisca') {
+    return <IconSparkles aria-hidden="true" />;
+  }
+  if (icone === 'alerta') {
+    return <IconAlert aria-hidden="true" />;
+  }
+  return <IconCheck aria-hidden="true" />;
+}
 
 interface RollProposalProps {
   preparation: CheckPreparation;
@@ -33,7 +110,7 @@ interface RollCardProps {
   mode: ModoTeste;
   /** Etapa de desfecho em andamento: o cartão fica visível enquanto o Mestre narra. */
   pendingOutcome?: boolean;
-  /** Revelação em 3 estágios em andamento (dado → modificador → veredito). */
+  /** Revelação em 4 estágios em andamento (dado → modificador → total → veredito). */
   revealing?: boolean;
   /** Semente determinística da animação cosmética (nunca alimenta regra). */
   seed?: string;
@@ -197,7 +274,8 @@ export function RollCard({
 }: RollCardProps) {
   const tone = skillTone(resolution.periciaLabel);
   const difficulty = DIFICULDADE_LABEL[resolution.dificuldade].toLowerCase();
-  const verdict = resolution.sucesso ? 'Sucesso' : 'Falha';
+  const vereditoEstilizado = descreverVereditoTeste(resolution);
+  const verdict = vereditoEstilizado.selo;
   const critical = criticoTexto(resolution);
   const economico = mode === 'economico';
   const reducedMotion = useMediaQuery('(prefers-reduced-motion: reduce)');
@@ -261,9 +339,16 @@ export function RollCard({
     timers.push(
       window.setTimeout(() => {
         if (active) {
-          setStage('veredito');
+          setStage('total');
         }
       }, REVEAL_TIMINGS.dado + REVEAL_TIMINGS.modificador),
+    );
+    timers.push(
+      window.setTimeout(() => {
+        if (active) {
+          setStage('veredito');
+        }
+      }, REVEAL_TIMINGS.dado + REVEAL_TIMINGS.modificador + REVEAL_TIMINGS.total),
     );
     timers.push(window.setTimeout(finish, REVEAL_TOTAL_MS));
     timers.push(window.setTimeout(finish, REVEAL_MAX_MS));
@@ -299,10 +384,17 @@ export function RollCard({
   }, [revealing, reducedMotion, stage, cosmeticSeed, resolution.dados.length]);
 
   const busy = revealing && stage !== 'fim';
-  const showModifier = !revealing || stage === 'modificador' || stage === 'veredito' || stage === 'fim';
+  const showModifier =
+    !revealing ||
+    stage === 'modificador' ||
+    stage === 'total' ||
+    stage === 'veredito' ||
+    stage === 'fim';
+  const showTotal = !revealing || stage === 'total' || stage === 'veredito' || stage === 'fim';
   const showVerdict = !revealing || stage === 'veredito' || stage === 'fim';
   const showDice = !revealing || stage !== 'dado';
   const showSkip = busy && !reducedMotion;
+  const margem = resolution.total - resolution.cd;
 
   return (
     <aside
@@ -335,8 +427,10 @@ export function RollCard({
           </p>
         </div>
         {showVerdict ? (
-          <span className={`roll-verdict ${resolution.sucesso ? 'is-success' : 'is-failure'}`}>
-            {resolution.sucesso ? <IconCheck aria-hidden="true" /> : <IconAlert aria-hidden="true" />}
+          <span
+            className={`roll-verdict ${resolution.sucesso ? 'is-success' : 'is-failure'} is-${vereditoEstilizado.variacao}`}
+          >
+            <IconeVeredito icone={vereditoEstilizado.icone} />
             {verdict}
           </span>
         ) : (
@@ -385,13 +479,30 @@ export function RollCard({
             </dd>
           </div>
         )}
-        {showVerdict && (
+        {showTotal && (
           <div className="roll-fact">
             <dt>Total</dt>
             <dd className="roll-total roll-reveal-value">{resolution.total}</dd>
           </div>
         )}
       </dl>
+
+      {showTotal && (
+        <p className="roll-total-line roll-reveal-value">
+          <span className="roll-equation">
+            {`${resolution.dado} ${resolution.bonus < 0 ? '−' : '+'} ${Math.abs(resolution.bonus)} = ${resolution.total}`}
+          </span>
+          <span className={`roll-margin ${resolution.sucesso ? 'is-success' : 'is-failure'}`}>
+            {`CD ${resolution.cd} · margem ${formatarModificador(margem)}`}
+          </span>
+        </p>
+      )}
+
+      {showVerdict && (
+        <p className={`roll-verdict-phrase is-${vereditoEstilizado.variacao}`}>
+          {vereditoEstilizado.frase}
+        </p>
+      )}
 
       {showVerdict && critical && <p className="roll-critical roll-reveal-value">{critical}</p>}
 

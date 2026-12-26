@@ -112,15 +112,24 @@ function stubGemini(
   });
 }
 
+let reiniciarDados: (() => void) | null = null;
+
 /** Fixa os valores de `crypto.getRandomValues` para rolagens determinísticas (valor 2 → d20 3). */
 function fixarDados(...valores: number[]) {
   let indice = 0;
-  return vi.spyOn(window.crypto, 'getRandomValues').mockImplementation(((array: Uint32Array) => {
+  const spy = vi.spyOn(window.crypto, 'getRandomValues').mockImplementation(((array: Uint32Array) => {
     const valor = valores[Math.min(indice, valores.length - 1)] ?? 0;
     indice += 1;
     array[0] = valor;
     return array;
   }) as typeof window.crypto.getRandomValues);
+  // As sugestões locais da criação sorteiam com `crypto.getRandomValues` ao montar;
+  // os testes de rolagem medem só as chamadas feitas depois de deixar a criação.
+  reiniciarDados = () => {
+    indice = 0;
+    spy.mockClear();
+  };
+  return spy;
 }
 
 function seedSession(config: AIConfig = GEMINI_CONFIG) {
@@ -129,6 +138,7 @@ function seedSession(config: AIConfig = GEMINI_CONFIG) {
 
 async function createViajante(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole('button', { name: 'Usar Viajante (Batedor)' }));
+  reiniciarDados?.();
 }
 
 async function enviarAcao(user: ReturnType<typeof userEvent.setup>, texto: string) {

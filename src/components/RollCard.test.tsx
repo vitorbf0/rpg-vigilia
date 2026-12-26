@@ -10,10 +10,12 @@ import { criarEstadoInicial } from '../game/campaign';
 import { criarRulesetD20Medio } from '../game/rules/d20Medio';
 import type { CheckOptions, CheckRequest, Rng } from '../game/rules/types';
 import {
+  REVEAL_MAX_MS,
   REVEAL_TIMINGS,
   REVEAL_TOTAL_MS,
   RollCard,
   RollProposal,
+  descreverVereditoTeste,
 } from './RollCard';
 
 const ESTADO = criarEstadoInicial(
@@ -113,8 +115,14 @@ describe('RollProposal — teste proposto antes da rolagem', () => {
   });
 });
 
-describe('RollCard — estático e revelação em três estágios', () => {
-  it('sem revelação mostra o resultado completo, com ícone e texto, sem botão de pular', () => {
+describe('RollCard — estático e revelação em quatro estágios', () => {
+  it('expõe os tempos dos quatro estágios (+10%) e o teto de segurança', () => {
+    expect(REVEAL_TIMINGS).toEqual({ dado: 770, modificador: 600, total: 500, veredito: 550 });
+    expect(REVEAL_TOTAL_MS).toBe(2420);
+    expect(REVEAL_MAX_MS).toBe(3400);
+  });
+
+  it('sem revelação mostra o resultado completo, com conta, margem, frase e ícone, sem botão de pular', () => {
     const resolution = resolver([12]);
     render(<RollCard resolution={resolution} mode="normal" />);
 
@@ -126,6 +134,10 @@ describe('RollCard — estático e revelação em três estágios', () => {
     expect(within(card).getByText('d20 12')).toBeInTheDocument();
     expect(within(card).getByText('Total')).toBeInTheDocument();
     expect(within(card).getByText('16')).toBeInTheDocument();
+    expect(within(card).getByText('12 + 4 = 16')).toBeInTheDocument();
+    expect(within(card).getByText('CD 13 · margem +3')).toBeInTheDocument();
+    expect(within(card).getByText('Por pouco! Passou raspando.')).toBeInTheDocument();
+    expect(card.querySelector('.roll-verdict svg')).not.toBeNull();
     expect(within(card).queryByRole('button', { name: 'Pular animação' })).not.toBeInTheDocument();
     expect(card).toHaveAttribute(
       'aria-label',
@@ -133,7 +145,7 @@ describe('RollCard — estático e revelação em três estágios', () => {
     );
   });
 
-  it('revela dado → modificador → veredito e chama onRevealEnd uma única vez', () => {
+  it('revela dado → modificador → total → veredito e chama onRevealEnd uma única vez', () => {
     vi.useFakeTimers();
     const onRevealEnd = vi.fn();
     const resolution = resolver([12]);
@@ -169,11 +181,26 @@ describe('RollCard — estático e revelação em três estágios', () => {
       vi.advanceTimersByTime(REVEAL_TIMINGS.modificador);
     });
 
+    expect(card).toHaveAttribute('data-reveal-stage', 'total');
+    expect(within(card).getByText('Total')).toBeInTheDocument();
+    expect(within(card).getByText('16')).toBeInTheDocument();
+    expect(within(card).getByText('12 + 4 = 16')).toBeInTheDocument();
+    expect(within(card).getByText('CD 13 · margem +3')).toBeInTheDocument();
+    expect(within(card).queryByText('Sucesso')).not.toBeInTheDocument();
+    expect(within(card).queryByText(/total 16 — Sucesso\./)).not.toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Pular animação' })).toBeInTheDocument();
+    expect(onRevealEnd).not.toHaveBeenCalled();
+
+    act(() => {
+      vi.advanceTimersByTime(REVEAL_TIMINGS.total);
+    });
+
     expect(card).toHaveAttribute('data-reveal-stage', 'veredito');
     expect(within(card).getByText('Sucesso')).toBeInTheDocument();
     expect(within(card).getByText('Total')).toBeInTheDocument();
     expect(within(card).getByText('16')).toBeInTheDocument();
     expect(within(card).getByText(/total 16 — Sucesso\./)).toBeInTheDocument();
+    expect(within(card).getByText('Por pouco! Passou raspando.')).toBeInTheDocument();
     expect(onRevealEnd).not.toHaveBeenCalled();
 
     act(() => {
@@ -189,6 +216,66 @@ describe('RollCard — estático e revelação em três estágios', () => {
       vi.advanceTimersByTime(REVEAL_TOTAL_MS * 2);
     });
     expect(onRevealEnd).toHaveBeenCalledTimes(1);
+  });
+
+  it('descreve o veredito de forma determinística por margem e crítico, sem depender de cor', () => {
+    const criticoSucesso = descreverVereditoTeste(resolver([20]));
+    expect(criticoSucesso).toMatchObject({ selo: 'Sucesso', icone: 'faisca', variacao: 'critico' });
+    expect(criticoSucesso.frase).toMatch(/vinte natural/i);
+
+    const criticoFalha = descreverVereditoTeste(resolver([1]));
+    expect(criticoFalha).toMatchObject({ selo: 'Falha', icone: 'alerta', variacao: 'critico' });
+    expect(criticoFalha.frase).not.toBe(criticoSucesso.frase);
+
+    const naRisca = descreverVereditoTeste(resolver([9]));
+    expect(naRisca).toMatchObject({ selo: 'Sucesso', variacao: 'apertado' });
+    expect(naRisca.frase).toMatch(/risca/i);
+
+    const apertado = descreverVereditoTeste(resolver([10]));
+    expect(apertado).toMatchObject({ selo: 'Sucesso', icone: 'check', variacao: 'apertado' });
+    expect(apertado.frase).toBe('Por pouco! Passou raspando.');
+
+    const confortavel = descreverVereditoTeste(resolver([13]));
+    expect(confortavel).toMatchObject({ selo: 'Sucesso', variacao: 'confortavel' });
+    const folgado = descreverVereditoTeste(resolver([17]));
+    expect(folgado).toMatchObject({ selo: 'Sucesso', variacao: 'folgado' });
+
+    const quase = descreverVereditoTeste(resolver([8]));
+    expect(quase).toMatchObject({ selo: 'Falha', icone: 'alerta', variacao: 'quase' });
+    const errou = descreverVereditoTeste(resolver([5]));
+    expect(errou).toMatchObject({ selo: 'Falha', variacao: 'errou' });
+    const longe = descreverVereditoTeste({
+      ...resolver([12]),
+      total: 4,
+      sucesso: false,
+      critico: null,
+    });
+    expect(longe).toMatchObject({ selo: 'Falha', variacao: 'longe' });
+
+    const frases = [criticoSucesso, criticoFalha, apertado, confortavel, folgado, quase, errou, longe].map(
+      (item) => item.frase,
+    );
+    expect(new Set(frases).size).toBe(frases.length);
+    expect(descreverVereditoTeste(resolver([10]))).toEqual(apertado);
+  });
+
+  it('mostra o crítico com selo, frase e ícone próprios no veredito', () => {
+    vi.useFakeTimers();
+    const resolution = resolver([20]);
+    render(<RollCard resolution={resolution} mode="normal" revealing seed="turno-critico" onRevealEnd={vi.fn()} />);
+    const card = document.querySelector<HTMLElement>('.roll-card') as HTMLElement;
+
+    act(() => {
+      vi.advanceTimersByTime(REVEAL_TIMINGS.dado + REVEAL_TIMINGS.modificador + REVEAL_TIMINGS.total);
+    });
+
+    expect(card).toHaveAttribute('data-reveal-stage', 'veredito');
+    expect(within(card).getByText('Sucesso')).toBeInTheDocument();
+    expect(within(card).getByText('Crítico natural')).toBeInTheDocument();
+    expect(within(card).getByText(/vinte natural/i)).toBeInTheDocument();
+    const selo = card.querySelector('.roll-verdict');
+    expect(selo).toHaveClass('is-critico');
+    expect(selo?.querySelector('svg')).not.toBeNull();
   });
 
   it('anima os números do dado durante o primeiro estágio sem revelar a face final', () => {
