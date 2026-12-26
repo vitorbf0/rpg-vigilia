@@ -19,15 +19,16 @@ export interface SugestaoHistoria {
 /** Marcador substituído pelo nome digitado nas sugestões de história. */
 export const MARCADOR_NOME_HISTORIA = '{nome}';
 
+/** Nomes locais de fantasia, sem IA: sugestões opcionais para um RPG inspirado em D&D. */
 export const NOMES_SUGERIDOS = [
+  'Aldric',
   'Bruna',
-  'Dário',
+  'Corvin',
   'Helena',
-  'Ivo',
-  'Marta',
-  'Rui',
-  'Sílvia',
+  'Isolda',
+  'Mirela',
   'Tobias',
+  'Vasco',
 ] as const;
 
 export const APARENCIAS_SUGERIDAS: readonly SugestaoAparencia[] = [

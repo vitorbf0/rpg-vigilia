@@ -63,13 +63,21 @@ type StructuredAttempt<T> =
   | { ok: true; value: T; raw: string; routedModel?: string }
   | { ok: false; issues: string; raw: string; routedModel?: string };
 
-type RepairPromptBuilder = (
+export type RepairPromptBuilder = (
   originalUser: string,
   previousRawOutput: string,
   validationIssues: string,
 ) => { system: string; user: string };
 
-function assertConfig(config: AIConfig): AIConfig {
+export interface RunStageOptions {
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+  /** Mensagem amigável quando o reparo único também falha. */
+  invalidMessage?: string;
+  invalidHint?: string;
+}
+
+export function assertAIConfig(config: AIConfig): AIConfig {
   const parsed = aiConfigSchema.safeParse(config);
   if (parsed.success) {
     return parsed.data;
@@ -114,10 +122,14 @@ async function attemptStructured<T>(
   return { ok: true, value: validated.data, raw: output.text, routedModel: output.routedModel };
 }
 
-function invalidResponseError(issues: string): AIRequestError {
-  return new AIRequestError('invalid_response', 'A resposta do Mestre não seguiu o formato esperado.', {
+function invalidResponseError(
+  issues: string,
+  message = 'A resposta do Mestre não seguiu o formato esperado.',
+  hint = 'O jogo já tentou uma correção automática. Tente de novo ou escolha outro modelo gratuito nas configurações.',
+): AIRequestError {
+  return new AIRequestError('invalid_response', message, {
     detail: issues,
-    hint: 'O jogo já tentou uma correção automática. Tente de novo ou escolha outro modelo gratuito nas configurações.',
+    hint,
   });
 }
 
@@ -140,25 +152,29 @@ function metaFor(
 }
 
 /**
- * Executa uma etapa lógica (leitura ou desfecho). Em caso de JSON/schema
- * inválido, tenta exatamente uma correção de formato antes de desistir. Erros
- * de rede ou cota não são mascarados como erro de formato.
+ * Executa uma etapa lógica estruturada (leitura, desfecho ou assistência de
+ * criação). Em caso de JSON/schema inválido, tenta exatamente uma correção de
+ * formato antes de desistir. Erros de rede ou cota não são mascarados como erro
+ * de formato.
  */
-async function runStage<T>(
+export async function runStage<T>(
   config: AIConfig,
   prompt: { system: string; user: string },
   schema: z.ZodType<T>,
   buildRepair: RepairPromptBuilder,
+  options: RunStageOptions = {},
 ): Promise<{ data: T; meta: AIResultMeta }> {
   const startedAt = performance.now();
+  const maxOutputTokens = options.maxOutputTokens ?? DM_MAX_OUTPUT_TOKENS;
+  const timeoutMs = options.timeoutMs ?? DM_TIMEOUT_MS;
 
   let attempt = await attemptStructured<T>(
     config,
     prompt.system,
     prompt.user,
     schema,
-    DM_MAX_OUTPUT_TOKENS,
-    DM_TIMEOUT_MS,
+    maxOutputTokens,
+    timeoutMs,
   );
   let repaired = false;
 
@@ -170,13 +186,13 @@ async function runStage<T>(
       repairPrompt.system,
       repairPrompt.user,
       schema,
-      DM_MAX_OUTPUT_TOKENS,
-      DM_TIMEOUT_MS,
+      maxOutputTokens,
+      timeoutMs,
     );
   }
 
   if (!attempt.ok) {
-    throw invalidResponseError(attempt.issues);
+    throw invalidResponseError(attempt.issues, options.invalidMessage, options.invalidHint);
   }
 
   return {
@@ -190,7 +206,7 @@ export async function requestDmDecision(
   configInput: AIConfig,
   input: DmDecisionInput,
 ): Promise<DmDecisionResult> {
-  const config = assertConfig(configInput);
+  const config = assertAIConfig(configInput);
   const action = input.action.trim();
 
   if (action.length < 2) {
@@ -208,7 +224,7 @@ export async function requestDmOutcome(
   configInput: AIConfig,
   input: DmOutcomeInput,
 ): Promise<DmOutcomeResult> {
-  const config = assertConfig(configInput);
+  const config = assertAIConfig(configInput);
   const action = input.action.trim();
 
   if (action.length < 2) {
@@ -231,7 +247,7 @@ export async function requestDmOutcome(
  * Não usa a cota em dobro com reparo automático; serve como sonda de conexão.
  */
 export async function testConnection(configInput: AIConfig): Promise<ConnectionTestOutcome> {
-  const config = assertConfig(configInput);
+  const config = assertAIConfig(configInput);
   const startedAt = performance.now();
   const prompt = buildConnectionPrompt();
 

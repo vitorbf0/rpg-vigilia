@@ -11,6 +11,7 @@ import {
   preencherSugestaoHistoria,
 } from '../content/creationSuggestions';
 import { placeholderWorld } from '../content/placeholderWorld';
+import type { AIConfig } from '../ai/types';
 import {
   characterSheetSchema,
   distribuirAtributosAutomaticamente,
@@ -21,6 +22,7 @@ import { CharacterCreation } from './CharacterCreation';
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -28,6 +30,42 @@ type User = ReturnType<typeof userEvent.setup>;
 const CLASSES = placeholderWorld.classesBase;
 const GUERREIRO = CLASSES.find((classe) => classe.id === 'guerreiro')!;
 const BATEDOR = CLASSES.find((classe) => classe.id === 'batedor')!;
+
+const GEMINI_CONFIG: AIConfig = {
+  provider: 'gemini',
+  apiKey: 'AIza-chave-ficticia-de-teste',
+  model: 'gemini-3.8-flash',
+};
+
+function geminiCreationResponse(payload: unknown, status = 200): Response {
+  return new Response(
+    JSON.stringify({
+      candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(payload) }] } }],
+    }),
+    { status, headers: { 'Content-Type': 'application/json' } },
+  );
+}
+
+function geminiErrorResponse(payload: unknown, status: number): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function stubCreationFetch(handler: (body: Record<string, unknown>) => Response | Promise<Response>) {
+  const mock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return handler(body);
+  });
+  vi.stubGlobal('fetch', mock);
+  return mock;
+}
+
+function systemPromptOf(body: Record<string, unknown>): string {
+  const parts = (body.systemInstruction as { parts?: Array<{ text?: string }> } | undefined)?.parts;
+  return parts?.map((part) => part.text ?? '').join('') ?? '';
+}
 
 const APARENCIA_ESCOLHIDA = APARENCIAS_SUGERIDAS[0]!.texto;
 const HISTORIA_ESCOLHIDA =
@@ -420,5 +458,187 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     await user.click(screen.getByRole('radio', { name: /Guerreiro —/ }));
     expect(within(preview).getByText('Guerreiro · Nível 1')).toBeInTheDocument();
     expect(within(preview).getByRole('group', { name: 'Pontos de vida: a definir' })).toBeInTheDocument();
+  });
+
+  it('sugere nomes locais de fantasia sem assistência de IA no passo 1', async () => {
+    const user = userEvent.setup();
+    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+
+    const grupo = screen.getByRole('group', { name: 'Nomes sugeridos' });
+    expect(within(grupo).getAllByRole('button').length).toBeGreaterThanOrEqual(6);
+    expect(screen.queryByText(/Assistência de IA/)).not.toBeInTheDocument();
+    await user.click(within(grupo).getByRole('button', { name: 'Helena' }));
+    expect(screen.getByLabelText('Nome')).toHaveValue('Helena');
+  });
+
+  it('interpreta a aparência digitada com IA e só aplica depois da confirmação', async () => {
+    const user = userEvent.setup();
+    const refinada = 'Olhos cinzentos e casaco de lã gasto, com postura de quem observa a porta.';
+    const fetchMock = stubCreationFetch(() => geminiCreationResponse({ texto: refinada }));
+    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+
+    await irAtePasso2(user, 'Bruna');
+    const aparencia = screen.getByLabelText('Aparência');
+    await user.type(aparencia, 'jovem de olhos cinzentos e casaco gasto');
+    await user.click(screen.getByRole('button', { name: 'Interpretar aparência com IA' }));
+
+    const proposta = await screen.findByRole('region', { name: 'Proposta de aparência da IA' });
+    expect(within(proposta).getByText(refinada)).toBeInTheDocument();
+    expect(aparencia).toHaveValue('jovem de olhos cinzentos e casaco gasto');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(systemPromptOf(body)).toContain('assistente de criação');
+    expect(systemPromptOf(body)).toContain('aparência');
+
+    await user.click(within(proposta).getByRole('button', { name: 'Aplicar à aparência' }));
+    expect(aparencia).toHaveValue(refinada);
+    expect(screen.queryByRole('region', { name: 'Proposta de aparência da IA' })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('descarta a proposta de aparência e mostra erro amigável da IA sem alterar o campo', async () => {
+    const user = userEvent.setup();
+    let chamada = 0;
+    stubCreationFetch(() => {
+      chamada += 1;
+      if (chamada === 1) {
+        return geminiCreationResponse({ texto: 'Versão refinada pela IA.' });
+      }
+      return geminiErrorResponse({ error: { message: 'API key not valid' } }, 400);
+    });
+    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+
+    await irAtePasso2(user, 'Bruna');
+    const aparencia = screen.getByLabelText('Aparência');
+    await user.type(aparencia, 'cabelo curto e olhar atento');
+
+    await user.click(screen.getByRole('button', { name: 'Interpretar aparência com IA' }));
+    const proposta = await screen.findByRole('region', { name: 'Proposta de aparência da IA' });
+    await user.click(within(proposta).getByRole('button', { name: 'Descartar' }));
+    expect(screen.queryByRole('region', { name: 'Proposta de aparência da IA' })).not.toBeInTheDocument();
+    expect(aparencia).toHaveValue('cabelo curto e olhar atento');
+
+    await user.click(screen.getByRole('button', { name: 'Interpretar aparência com IA' }));
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('A chave foi recusada pelo Google Gemini.');
+    expect(alerta).toHaveTextContent(/Confira se copiou a chave inteira/);
+    expect(aparencia).toHaveValue('cabelo curto e olhar atento');
+  });
+
+  it('interpreta a história digitada com IA e só substitui o campo após confirmação', async () => {
+    const user = userEvent.setup();
+    const refinada =
+      'Bruna foi templária até abandonar a ordem, e chegou ao valo com uma pergunta guardada.';
+    const fetchMock = stubCreationFetch(() => geminiCreationResponse({ texto: refinada }));
+    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} />);
+
+    await irAtePasso3(user, 'Bruna');
+    const historia = screen.getByLabelText('Origem e história');
+    await user.clear(historia);
+    await user.type(historia, 'templária que abandonou a ordem');
+    await user.click(screen.getByRole('button', { name: 'Interpretar história com IA' }));
+
+    const proposta = await screen.findByRole('region', { name: 'Proposta de história da IA' });
+    expect(within(proposta).getByText(refinada)).toBeInTheDocument();
+    expect(historia).toHaveValue('templária que abandonou a ordem');
+
+    await user.click(within(proposta).getByRole('button', { name: 'Aplicar à história' }));
+    expect(historia).toHaveValue(refinada);
+    expect(screen.queryByRole('region', { name: 'Proposta de história da IA' })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('interpreta a classe personalizada com IA, exibe a proposta e só aplica após confirmação', async () => {
+    const user = userEvent.setup();
+    const onComplete = vi.fn();
+    const propostaIA = {
+      nome: 'Arqueiro Arcano',
+      descricao: 'Um arqueiro que canaliza magia pela ponta das flechas e enxerga rastros na cinza.',
+      pacoteId: 'batedor',
+      armasIniciais: ['Arco élfico', 'Flechas de prata'],
+      magiasIniciais: ['Flecha de luz'],
+    };
+    const fetchMock = stubCreationFetch(() => geminiCreationResponse(propostaIA));
+    render(<CharacterCreation onComplete={onComplete} aiConfig={GEMINI_CONFIG} />);
+
+    await irAtePasso5(user, 'Bruna');
+    await user.click(screen.getByRole('button', { name: 'Crie a sua' }));
+    await user.type(screen.getByLabelText('Descreva sua classe'), 'arqueiro com poderes mágicos');
+    await user.click(screen.getByRole('button', { name: 'Interpretar classe com IA' }));
+
+    const proposta = await screen.findByRole('region', { name: 'Proposta de classe da IA' });
+    expect(within(proposta).getByText('Arqueiro Arcano')).toBeInTheDocument();
+    expect(within(proposta).getByText(/Base mecânica: Batedor/)).toBeInTheDocument();
+    expect(within(proposta).getByText('Arco élfico')).toBeInTheDocument();
+    expect(within(proposta).getByText('Flechas de prata')).toBeInTheDocument();
+    expect(within(proposta).getByText('Flecha de luz')).toBeInTheDocument();
+    expect(within(proposta).getByText(BATEDOR.forte)).toBeInTheDocument();
+    expect(within(proposta).getByText(BATEDOR.fraco)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Classe personalizada gerada' })).not.toBeInTheDocument();
+    const preview = screen.getByRole('complementary', { name: 'Prévia da ficha' });
+    expect(within(preview).getByText('Classe a escolher')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body)) as Record<string, unknown>;
+    expect(systemPromptOf(body)).toContain('classe personalizada');
+    expect(systemPromptOf(body)).toContain('"armasIniciais"');
+
+    await user.click(within(proposta).getByRole('button', { name: 'Aplicar proposta' }));
+    const gerada = screen.getByRole('region', { name: 'Classe personalizada gerada' });
+    expect(within(gerada).getByText('Arqueiro Arcano')).toBeInTheDocument();
+    expect(within(gerada).getByText('Arco élfico')).toBeInTheDocument();
+    expect(within(gerada).getByText('Flecha de luz')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Proposta de classe da IA' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: /Acrobacia/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Atletismo/ }));
+    await continuar(user);
+    await user.click(screen.getByRole('button', { name: 'Iniciar aventura' }));
+
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    const ficha = onComplete.mock.calls[0]?.[0] as CharacterSheet;
+    expect(ficha.classe).toMatchObject({
+      id: 'batedor',
+      nome: 'Arqueiro Arcano',
+      personalizada: true,
+      descricao: propostaIA.descricao,
+      armasIniciais: ['Arco élfico', 'Flechas de prata'],
+      magiasIniciais: ['Flecha de luz'],
+    });
+    expect(ficha.pvMaximo).toBe(21);
+    expect(ficha.defesa).toBe(13);
+    expect(characterSheetSchema.safeParse(ficha).success).toBe(true);
+  });
+
+  it('explica a indisponibilidade da IA sem chave ou offline e mantém as sugestões locais', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { unmount } = render(<CharacterCreation onComplete={vi.fn()} />);
+    await irAtePasso2(user, 'Bruna');
+    expect(screen.getByText(/A IA é opcional\. Sem uma chave configurada/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Interpretar aparência com IA' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Usar sugestão: Cansado do porto' })).toBeInTheDocument();
+    unmount();
+
+    render(<CharacterCreation onComplete={vi.fn()} aiConfig={GEMINI_CONFIG} isOnline={false} />);
+    await irAtePasso2(user, 'Bruna');
+    expect(screen.getByText(/Você está offline\. A assistência de IA precisa de conexão/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Interpretar aparência com IA' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Usar sugestão: Cansado do porto' }));
+    expect(screen.getByLabelText('Aparência')).toHaveValue(APARENCIA_ESCOLHIDA);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('oferece abrir as configurações de IA quando ainda não há chave', async () => {
+    const user = userEvent.setup();
+    const onOpenSettings = vi.fn();
+    render(<CharacterCreation onComplete={vi.fn()} onOpenSettings={onOpenSettings} />);
+
+    await irAtePasso2(user, 'Bruna');
+    await user.click(screen.getByRole('button', { name: 'Configurar IA' }));
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 });

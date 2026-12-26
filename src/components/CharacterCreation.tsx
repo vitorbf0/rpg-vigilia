@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
+  interpretarAparenciaComIA,
+  interpretarClassePersonalizadaComIA,
+  interpretarHistoriaComIA,
+} from '../ai/creation';
+import { toAIRequestError } from '../ai/errors';
+import type { AIConfig } from '../ai/types';
+import {
   APARENCIAS_SUGERIDAS,
   COMPANHEIRO_SUGESTOES,
   EXEMPLOS_CLASSE_PERSONALIZADA,
@@ -27,6 +34,7 @@ import {
   validarTextoClassePersonalizada,
   type CampoValidacaoCriacao,
   type CharacterSheet,
+  type ClassePersonalizada,
   type CompanheiroRascunho,
   type CompanionType,
   type ErroValidacaoCriacao,
@@ -48,6 +56,94 @@ import { IconAlert, IconCheck, IconD20, IconInfo, IconShieldCheck, IconSparkles 
 
 interface CharacterCreationProps {
   onComplete: (ficha: CharacterSheet) => void;
+  /** Configuração de IA salva pelo jogador; ausente mantém a criação 100% local. */
+  aiConfig?: AIConfig | null;
+  isOnline?: boolean;
+  onOpenSettings?: () => void;
+}
+
+interface AssistenciaErro {
+  mensagem: string;
+  dica?: string;
+}
+
+interface AssistenciaEstado<T> {
+  carregando: boolean;
+  proposta: T | null;
+  erro: AssistenciaErro | null;
+}
+
+function criarAssistenciaInicial<T>(): AssistenciaEstado<T> {
+  return { carregando: false, proposta: null, erro: null };
+}
+
+interface AIDisponibilidadeProps {
+  aiConfig: AIConfig | null;
+  isOnline: boolean;
+  onOpenSettings?: () => void;
+}
+
+/** Explica por que a IA não está disponível; o fallback local continua visível. */
+function AIDisponibilidadeInfo({ aiConfig, isOnline, onOpenSettings }: AIDisponibilidadeProps) {
+  if (!isOnline) {
+    return (
+      <p className="creation-ai-note">
+        Você está offline. A assistência de IA precisa de conexão; as sugestões locais e o gerador local
+        continuam funcionando.
+      </p>
+    );
+  }
+  if (!aiConfig) {
+    return (
+      <div className="creation-ai-unavailable">
+        <p className="creation-ai-note">
+          A IA é opcional. Sem uma chave configurada, use as sugestões locais ou escreva do seu jeito.
+        </p>
+        {onOpenSettings && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
+            Configurar IA
+          </button>
+        )}
+      </div>
+    );
+  }
+  return null;
+}
+
+function AIErro({ erro }: { erro: AssistenciaErro }) {
+  return (
+    <div className="creation-ai-error" role="alert">
+      <p className="creation-ai-error-message">{erro.mensagem}</p>
+      {erro.dica && <p className="creation-ai-error-hint">{erro.dica}</p>}
+    </div>
+  );
+}
+
+function KitClasse({ armas, magias }: { armas: readonly string[]; magias: readonly string[] }) {
+  return (
+    <div className="custom-class-kit">
+      <div>
+        <span className="custom-class-kit-label">Armas iniciais</span>
+        <ul className="custom-class-kit-list" aria-label="Armas iniciais">
+          {armas.map((item) => (
+            <li key={item}>{item}</li>
+          ))}
+        </ul>
+      </div>
+      <div>
+        <span className="custom-class-kit-label">Magias iniciais</span>
+        {magias.length > 0 ? (
+          <ul className="custom-class-kit-list" aria-label="Magias iniciais">
+            {magias.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <span className="custom-class-kit-empty">Nenhuma</span>
+        )}
+      </div>
+    </div>
+  );
 }
 
 type PassoId = 'nome' | 'descricao' | 'origem' | 'companheiro' | 'classe' | 'revisao';
@@ -135,7 +231,12 @@ function rotuloCompanheiro(companheiro: CompanheiroRascunho | null): string {
   return descricao.length > 0 ? `${tipo}: ${nome} — ${descricao}` : `${tipo}: ${nome}`;
 }
 
-export function CharacterCreation({ onComplete }: CharacterCreationProps) {
+export function CharacterCreation({
+  onComplete,
+  aiConfig = null,
+  isOnline = true,
+  onOpenSettings,
+}: CharacterCreationProps) {
   const [rascunho, setRascunho] = useState<RascunhoPersonagem>(() => rascunhoVazio());
   const [passoIndex, setPassoIndex] = useState(0);
   const [errosPasso, setErrosPasso] = useState<ErroValidacaoCriacao[]>([]);
@@ -143,11 +244,17 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
   const [modoPersonalizada, setModoPersonalizada] = useState(false);
   const [textoClassePersonalizada, setTextoClassePersonalizada] = useState('');
   const [variacaoClassePersonalizada, setVariacaoClassePersonalizada] = useState(0);
+  const [iaAparencia, setIaAparencia] = useState<AssistenciaEstado<string>>(criarAssistenciaInicial);
+  const [iaHistoria, setIaHistoria] = useState<AssistenciaEstado<string>>(criarAssistenciaInicial);
+  const [iaClasse, setIaClasse] = useState<AssistenciaEstado<ClassePersonalizada>>(criarAssistenciaInicial);
 
   const headingRef = useRef<HTMLHeadingElement>(null);
   const errorSummaryRef = useRef<HTMLDivElement>(null);
   const focarTituloRef = useRef(false);
   const focarErroRef = useRef(false);
+  const iaAparenciaSeqRef = useRef(0);
+  const iaHistoriaSeqRef = useRef(0);
+  const iaClasseSeqRef = useRef(0);
 
   const passo = PASSOS[passoIndex]!;
   const classes = placeholderWorld.classesBase;
@@ -155,6 +262,12 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
   const classeSelecionada = classes.find((classe) => classe.id === rascunho.classeId) ?? null;
   const classePersonalizada = rascunho.classePersonalizada;
   const exibirPacote = classeSelecionada !== null && (!modoPersonalizada || classePersonalizada !== null);
+  const iaDisponivel = aiConfig !== null && isOnline;
+  const propostaClasseIA = iaClasse.proposta;
+  const pacotePropostaClasse =
+    propostaClasseIA !== null
+      ? (classes.find((classe) => classe.id === propostaClasseIA.pacoteId) ?? null)
+      : null;
 
   useEffect(() => {
     if (focarTituloRef.current) {
@@ -216,6 +329,33 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
   function limparErrosCampos(...campos: CampoValidacaoCriacao[]) {
     setErrosPasso((atuais) =>
       atuais.length === 0 ? atuais : atuais.filter((erro) => !campos.includes(erro.campo)),
+    );
+  }
+
+  function limparAssistenciaAparencia() {
+    iaAparenciaSeqRef.current += 1;
+    setIaAparencia((atual) =>
+      atual.carregando || atual.proposta !== null || atual.erro !== null
+        ? criarAssistenciaInicial<string>()
+        : atual,
+    );
+  }
+
+  function limparAssistenciaHistoria() {
+    iaHistoriaSeqRef.current += 1;
+    setIaHistoria((atual) =>
+      atual.carregando || atual.proposta !== null || atual.erro !== null
+        ? criarAssistenciaInicial<string>()
+        : atual,
+    );
+  }
+
+  function limparAssistenciaClasse() {
+    iaClasseSeqRef.current += 1;
+    setIaClasse((atual) =>
+      atual.carregando || atual.proposta !== null || atual.erro !== null
+        ? criarAssistenciaInicial<ClassePersonalizada>()
+        : atual,
     );
   }
 
@@ -286,11 +426,139 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
   function atualizarAparencia(aparencia: string) {
     setRascunho((atual) => ({ ...atual, aparencia }));
     limparErrosCampos('aparencia');
+    limparAssistenciaAparencia();
   }
 
   function atualizarOrigem(origem: string) {
     setRascunho((atual) => ({ ...atual, origem }));
     limparErrosCampos('origem');
+    limparAssistenciaHistoria();
+  }
+
+  async function interpretarAparenciaIA() {
+    if (!aiConfig || !isOnline) {
+      return;
+    }
+    const seq = iaAparenciaSeqRef.current + 1;
+    iaAparenciaSeqRef.current = seq;
+    setIaAparencia({ carregando: true, proposta: null, erro: null });
+    try {
+      const { data } = await interpretarAparenciaComIA(aiConfig, rascunho.aparencia);
+      if (iaAparenciaSeqRef.current !== seq) {
+        return;
+      }
+      setIaAparencia({ carregando: false, proposta: data.texto, erro: null });
+    } catch (error) {
+      if (iaAparenciaSeqRef.current !== seq) {
+        return;
+      }
+      const aiError = toAIRequestError(error);
+      setIaAparencia({
+        carregando: false,
+        proposta: null,
+        erro: { mensagem: aiError.userMessage, dica: aiError.hint },
+      });
+    }
+  }
+
+  function aplicarAparenciaIA() {
+    if (iaAparencia.proposta === null) {
+      return;
+    }
+    atualizarAparencia(iaAparencia.proposta);
+  }
+
+  async function interpretarHistoriaIA() {
+    if (!aiConfig || !isOnline) {
+      return;
+    }
+    const seq = iaHistoriaSeqRef.current + 1;
+    iaHistoriaSeqRef.current = seq;
+    setIaHistoria({ carregando: true, proposta: null, erro: null });
+    try {
+      const { data } = await interpretarHistoriaComIA(aiConfig, rascunho.origem);
+      if (iaHistoriaSeqRef.current !== seq) {
+        return;
+      }
+      setIaHistoria({ carregando: false, proposta: data.texto, erro: null });
+    } catch (error) {
+      if (iaHistoriaSeqRef.current !== seq) {
+        return;
+      }
+      const aiError = toAIRequestError(error);
+      setIaHistoria({
+        carregando: false,
+        proposta: null,
+        erro: { mensagem: aiError.userMessage, dica: aiError.hint },
+      });
+    }
+  }
+
+  function aplicarHistoriaIA() {
+    if (iaHistoria.proposta === null) {
+      return;
+    }
+    atualizarOrigem(iaHistoria.proposta);
+  }
+
+  async function interpretarClasseIA() {
+    if (!aiConfig || !isOnline) {
+      return;
+    }
+    const erro = validarTextoClassePersonalizada(textoClassePersonalizada);
+    if (erro) {
+      focarErroRef.current = true;
+      setErrosPasso([{ campo: 'classe', mensagem: erro }]);
+      return;
+    }
+    const seq = iaClasseSeqRef.current + 1;
+    iaClasseSeqRef.current = seq;
+    setIaClasse({ carregando: true, proposta: null, erro: null });
+    try {
+      const { data } = await interpretarClassePersonalizadaComIA(aiConfig, {
+        texto: textoClassePersonalizada,
+        classes,
+      });
+      if (iaClasseSeqRef.current !== seq) {
+        return;
+      }
+      setIaClasse({ carregando: false, proposta: data, erro: null });
+    } catch (error) {
+      if (iaClasseSeqRef.current !== seq) {
+        return;
+      }
+      const aiError = toAIRequestError(error);
+      setIaClasse({
+        carregando: false,
+        proposta: null,
+        erro: { mensagem: aiError.userMessage, dica: aiError.hint },
+      });
+    }
+  }
+
+  function aplicarClasseIA() {
+    if (!iaClasse.proposta) {
+      return;
+    }
+    const proposta = iaClasse.proposta;
+    limparAssistenciaClasse();
+    aplicarClassePersonalizada(proposta);
+  }
+
+  function aplicarClassePersonalizada(gerada: ClassePersonalizada) {
+    setModoPersonalizada(true);
+    setAjusteManualAtributos(false);
+    setRascunho((atual) => {
+      const mesmoPacote =
+        atual.classePersonalizada?.pacoteId === gerada.pacoteId && atual.classeId === gerada.pacoteId;
+      return {
+        ...atual,
+        classeId: gerada.pacoteId,
+        classePersonalizada: gerada,
+        periciasEscolhidas: mesmoPacote ? atual.periciasEscolhidas : [],
+      };
+    });
+    setErrosPasso([]);
   }
 
   function selecionarSemCompanheiro() {
@@ -323,6 +591,7 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
   function selecionarClasseBase(classeId: string) {
     setModoPersonalizada(false);
     setAjusteManualAtributos(false);
+    limparAssistenciaClasse();
     setRascunho((atual) => ({
       ...atual,
       classeId,
@@ -338,6 +607,7 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
     }
     setModoPersonalizada(true);
     setAjusteManualAtributos(false);
+    limparAssistenciaClasse();
     setRascunho((atual) => ({
       ...atual,
       classeId: '',
@@ -357,19 +627,8 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
     const variacao = regenerar ? variacaoClassePersonalizada + 1 : variacaoClassePersonalizada;
     const gerada = gerarClassePersonalizada(textoClassePersonalizada, classes, variacao);
     setVariacaoClassePersonalizada(variacao);
-    setModoPersonalizada(true);
-    setAjusteManualAtributos(false);
-    setRascunho((atual) => {
-      const mesmoPacote =
-        atual.classePersonalizada?.pacoteId === gerada.pacoteId && atual.classeId === gerada.pacoteId;
-      return {
-        ...atual,
-        classeId: gerada.pacoteId,
-        classePersonalizada: gerada,
-        periciasEscolhidas: mesmoPacote ? atual.periciasEscolhidas : [],
-      };
-    });
-    setErrosPasso([]);
+    limparAssistenciaClasse();
+    aplicarClassePersonalizada(gerada);
   }
 
   function alternarPericia(periciaId: SkillId) {
@@ -631,6 +890,76 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
                     </div>
                   </div>
 
+                  <section className="creation-ai-panel" aria-label="Assistência de IA para aparência">
+                    <div className="creation-ai-head">
+                      <p className="creation-ai-kicker">
+                        <IconSparkles aria-hidden="true" />
+                        <span>Assistência de IA (opcional)</span>
+                      </p>
+                      <p className="creation-ai-copy">
+                        Escreva sua ideia no campo acima e peça uma descrição de fantasia. A IA propõe uma
+                        versão e você decide se quer aplicá-la.
+                      </p>
+                    </div>
+                    {iaDisponivel ? (
+                      rascunho.aparencia.trim().length >= 2 ? (
+                        <div className="creation-ai-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void interpretarAparenciaIA()}
+                            disabled={iaAparencia.carregando}
+                            aria-busy={iaAparencia.carregando ? true : undefined}
+                          >
+                            <IconSparkles aria-hidden="true" />
+                            {iaAparencia.carregando
+                              ? 'Interpretando aparência…'
+                              : 'Interpretar aparência com IA'}
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="creation-ai-note">
+                          Escreva ao menos duas letras no campo de aparência para habilitar a interpretação.
+                        </p>
+                      )
+                    ) : (
+                      <AIDisponibilidadeInfo
+                        aiConfig={aiConfig}
+                        isOnline={isOnline}
+                        onOpenSettings={onOpenSettings}
+                      />
+                    )}
+                    {iaAparencia.erro && <AIErro erro={iaAparencia.erro} />}
+                    {iaAparencia.proposta !== null && (
+                      <div
+                        className="creation-ai-proposal"
+                        role="region"
+                        aria-label="Proposta de aparência da IA"
+                      >
+                        <p className="creation-ai-proposal-kicker">
+                          Proposta da IA — confira antes de aplicar
+                        </p>
+                        <p className="creation-ai-proposal-text">{iaAparencia.proposta}</p>
+                        <div className="creation-ai-proposal-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={aplicarAparenciaIA}
+                          >
+                            Aplicar à aparência
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={limparAssistenciaAparencia}
+                          >
+                            Descartar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+
                   <div className="suggestion-grid" role="group" aria-label="Sugestões de aparência">
                     {APARENCIAS_SUGERIDAS.map((sugestao) => (
                       <button
@@ -674,6 +1003,76 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
                       </span>
                     </div>
                   </div>
+
+                  <section className="creation-ai-panel" aria-label="Assistência de IA para história">
+                    <div className="creation-ai-head">
+                      <p className="creation-ai-kicker">
+                        <IconSparkles aria-hidden="true" />
+                        <span>Assistência de IA (opcional)</span>
+                      </p>
+                      <p className="creation-ai-copy">
+                        Escreva sua ideia no campo acima e peça uma história de fantasia. A IA propõe uma
+                        versão e você decide se quer aplicá-la.
+                      </p>
+                    </div>
+                    {iaDisponivel ? (
+                      rascunho.origem.trim().length >= 2 ? (
+                        <div className="creation-ai-actions">
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void interpretarHistoriaIA()}
+                            disabled={iaHistoria.carregando}
+                            aria-busy={iaHistoria.carregando ? true : undefined}
+                          >
+                            <IconSparkles aria-hidden="true" />
+                            {iaHistoria.carregando
+                              ? 'Interpretando história…'
+                              : 'Interpretar história com IA'}
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="creation-ai-note">
+                          Escreva ao menos duas letras no campo de história para habilitar a interpretação.
+                        </p>
+                      )
+                    ) : (
+                      <AIDisponibilidadeInfo
+                        aiConfig={aiConfig}
+                        isOnline={isOnline}
+                        onOpenSettings={onOpenSettings}
+                      />
+                    )}
+                    {iaHistoria.erro && <AIErro erro={iaHistoria.erro} />}
+                    {iaHistoria.proposta !== null && (
+                      <div
+                        className="creation-ai-proposal"
+                        role="region"
+                        aria-label="Proposta de história da IA"
+                      >
+                        <p className="creation-ai-proposal-kicker">
+                          Proposta da IA — confira antes de aplicar
+                        </p>
+                        <p className="creation-ai-proposal-text">{iaHistoria.proposta}</p>
+                        <div className="creation-ai-proposal-actions">
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={aplicarHistoriaIA}
+                          >
+                            Aplicar à história
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={limparAssistenciaHistoria}
+                          >
+                            Descartar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
 
                   <div className="suggestion-grid" role="group" aria-label="Sugestões de história">
                     {HISTORIAS_SUGERIDAS.map((sugestao) => (
@@ -857,6 +1256,7 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
                           value={textoClassePersonalizada}
                           onChange={(event) => {
                             setTextoClassePersonalizada(event.target.value);
+                            limparAssistenciaClasse();
                             setErrosPasso([]);
                           }}
                           maxLength={LIMITE_TEXTO_CLASSE_PERSONALIZADA}
@@ -884,8 +1284,89 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
                             <IconSparkles aria-hidden="true" />
                             Gerar classe
                           </button>
+                          {iaDisponivel && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => void interpretarClasseIA()}
+                              disabled={iaClasse.carregando}
+                              aria-busy={iaClasse.carregando ? true : undefined}
+                            >
+                              <IconSparkles aria-hidden="true" />
+                              {iaClasse.carregando
+                                ? 'Interpretando classe…'
+                                : 'Interpretar classe com IA'}
+                            </button>
+                          )}
                         </div>
+                        {iaDisponivel ? (
+                          <p className="creation-ai-note">
+                            A IA interpreta o conceito e propõe nome, descrição, armas e magias iniciais; você
+                            confirma antes de aplicar. O pacote mecânico e as perícias continuam vindo do
+                            Ruleset.
+                          </p>
+                        ) : (
+                          <AIDisponibilidadeInfo
+                            aiConfig={aiConfig}
+                            isOnline={isOnline}
+                            onOpenSettings={onOpenSettings}
+                          />
+                        )}
                       </div>
+
+                      {iaClasse.erro && <AIErro erro={iaClasse.erro} />}
+
+                      {propostaClasseIA && (
+                        <section
+                          className="custom-class-result creation-ai-proposal"
+                          role="region"
+                          aria-label="Proposta de classe da IA"
+                        >
+                          <div className="custom-class-result-head">
+                            <div>
+                              <p className="custom-class-kicker">
+                                Proposta da IA — confira antes de aplicar
+                              </p>
+                              <h3>{propostaClasseIA.nome}</h3>
+                              <p className="custom-class-base">
+                                Base mecânica: {pacotePropostaClasse?.nome ?? propostaClasseIA.pacoteId}{' '}
+                                (draft)
+                              </p>
+                            </div>
+                          </div>
+                          <p className="custom-class-desc">{propostaClasseIA.descricao}</p>
+                          <dl className="custom-class-traits">
+                            <div>
+                              <dt>FORTE</dt>
+                              <dd>{propostaClasseIA.forte}</dd>
+                            </div>
+                            <div>
+                              <dt>FRACO</dt>
+                              <dd>{propostaClasseIA.fraco}</dd>
+                            </div>
+                          </dl>
+                          <KitClasse
+                            armas={propostaClasseIA.armasIniciais}
+                            magias={propostaClasseIA.magiasIniciais}
+                          />
+                          <div className="creation-ai-proposal-actions">
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              onClick={aplicarClasseIA}
+                            >
+                              Aplicar proposta
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-sm"
+                              onClick={limparAssistenciaClasse}
+                            >
+                              Descartar
+                            </button>
+                          </div>
+                        </section>
+                      )}
 
                       {classePersonalizada && classeSelecionada && (
                         <section
@@ -920,6 +1401,10 @@ export function CharacterCreation({ onComplete }: CharacterCreationProps) {
                               <dd>{classePersonalizada.fraco}</dd>
                             </div>
                           </dl>
+                          <KitClasse
+                            armas={classePersonalizada.armasIniciais}
+                            magias={classePersonalizada.magiasIniciais}
+                          />
                         </section>
                       )}
                     </div>

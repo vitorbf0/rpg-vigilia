@@ -75,6 +75,12 @@ export function SheetPanel({
   const derived = d20Medio.derivar(character);
   const hpPercent = Math.max(0, Math.min(100, (character.pvAtual / derived.pvMaximo) * 100));
   const classeBase = placeholderWorld.classesBase.find((classe) => classe.id === character.classe.id);
+  const armasClasse = character.classe.armasIniciais
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
+  const magiasClasse = character.classe.magiasIniciais
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0);
 
   return (
     <aside
@@ -145,6 +151,22 @@ export function SheetPanel({
                     </p>
                     {character.classe.descricao && (
                       <p className="character-class-desc">{character.classe.descricao}</p>
+                    )}
+                    {(armasClasse.length > 0 || magiasClasse.length > 0) && (
+                      <dl className="character-class-kit">
+                        {armasClasse.length > 0 && (
+                          <div className="character-class-kit-row">
+                            <dt>Armas iniciais</dt>
+                            <dd>{armasClasse.join(' · ')}</dd>
+                          </div>
+                        )}
+                        {magiasClasse.length > 0 && (
+                          <div className="character-class-kit-row">
+                            <dt>Magias iniciais</dt>
+                            <dd>{magiasClasse.join(' · ')}</dd>
+                          </div>
+                        )}
+                      </dl>
                     )}
                   </>
                 )}

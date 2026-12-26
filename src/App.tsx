@@ -503,7 +503,11 @@ export default function App() {
       {!isOnline && (
         <div className="offline-banner" role="status">
           <IconWifiOff aria-hidden="true" />
-          <span>Você está offline. A crônica continua legível, mas o Mestre precisa de conexão para responder.</span>
+          <span>
+            {character
+              ? 'Você está offline. A crônica continua legível, mas o Mestre precisa de conexão para responder.'
+              : 'Você está offline. A criação continua disponível com sugestões locais; a assistência de IA precisa de conexão.'}
+          </span>
         </div>
       )}
 
@@ -560,7 +564,12 @@ export default function App() {
           )}
         </div>
       ) : (
-        <CharacterCreation onComplete={handleCreateCharacter} />
+        <CharacterCreation
+          onComplete={handleCreateCharacter}
+          aiConfig={settings?.config ?? null}
+          isOnline={isOnline}
+          onOpenSettings={openSettings}
+        />
       )}
 
       {settingsOpen && (

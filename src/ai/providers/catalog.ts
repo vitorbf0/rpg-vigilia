@@ -58,8 +58,23 @@ export const AI_PROVIDERS: Record<AIProviderId, AIProviderInfo> = {
     nomeCurto: 'OpenRouter',
     mecanismo: 'Modelos :free',
     descricao: 'Um catálogo de modelos gratuitos com uma única chave. Boa alternativa quando a cota do Gemini acaba.',
-    modeloPadrao: 'z-ai/glm-5.3:free',
+    modeloPadrao: 'nvidia/nemotron-3.5-super-vl:free',
     modelos: [
+      {
+        id: 'nvidia/nemotron-3.5-super-vl:free',
+        label: 'Nemotron 3.5 Super VL (free)',
+        note: 'Modelo multimodal com raciocínio; padrão recomendado',
+      },
+      {
+        id: 'nvidia/nemotron-3.5-lightning:free',
+        label: 'Nemotron 3.5 Lightning (free)',
+        note: 'Rápido, com raciocínio; alternativa ao Super VL',
+      },
+      {
+        id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+        label: 'Nemotron 3 Nano Omni 30B (free)',
+        note: 'Menor e omni; sujeito a limites do provedor',
+      },
       {
         id: 'z-ai/glm-5.3:free',
         label: 'GLM 5.3 (free)',

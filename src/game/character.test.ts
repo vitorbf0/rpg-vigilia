@@ -8,7 +8,9 @@ import {
   LIMITE_APARENCIA,
   LIMITE_DESCRICAO_COMPANHEIRO,
   LIMITE_HISTORIA,
+  LIMITE_ITEM_NARRATIVO_CLASSE,
   LIMITE_TEXTO_CLASSE_PERSONALIZADA,
+  MAX_ITENS_NARRATIVOS_CLASSE,
   characterSheetSchema,
   criarFicha,
   distribuirAtributosAutomaticamente,
@@ -224,6 +226,7 @@ describe('classe personalizada local', () => {
       [textoLadina, 'batedor'],
       ['Um estudioso de magia arcana que lê livros antigos', 'conjurador'],
       ['Uma freira que reza, cura e promete amparo no templo', 'sacerdote'],
+      ['Um arqueiro com poderes mágicos', 'batedor'],
       ['Uma pessoa comum de passagem pelo vale', 'guerreiro'],
     ];
     for (const [texto, pacoteId] of casos) {
@@ -237,6 +240,36 @@ describe('classe personalizada local', () => {
       expect(gerada.descricao.length, texto).toBeGreaterThanOrEqual(20);
       expect(gerada.descricao.length, texto).toBeLessThanOrEqual(240);
       expect(gerada.descricao, texto).toContain(texto.slice(0, 24));
+    }
+  });
+
+  it('gera armas e magias iniciais narrativas coerentes com o pacote, sem repetir na variação', () => {
+    expect(LIMITE_ITEM_NARRATIVO_CLASSE).toBe(60);
+    expect(MAX_ITENS_NARRATIVOS_CLASSE).toBe(4);
+
+    const batedor = gerarClassePersonalizada(textoLadina, CLASSES);
+    expect(batedor.armasIniciais).toEqual(['Arco curto', 'Espada curta']);
+    expect(batedor.magiasIniciais).toEqual([]);
+    expect(gerarClassePersonalizada(textoLadina, CLASSES, 2).armasIniciais).toEqual(batedor.armasIniciais);
+    expect(gerarClassePersonalizada(textoLadina, CLASSES, 2).magiasIniciais).toEqual(batedor.magiasIniciais);
+
+    const conjurador = gerarClassePersonalizada('Um estudioso de magia arcana que lê livros antigos', CLASSES);
+    expect(conjurador.armasIniciais).toEqual(['Cajado de cinza', 'Adaga']);
+    expect(conjurador.magiasIniciais).toEqual(['Leitura de Cinzas']);
+
+    const guerreiro = gerarClassePersonalizada('Um soldado de espada e escudo', CLASSES);
+    expect(guerreiro.armasIniciais).toEqual(['Espada curta']);
+    expect(guerreiro.magiasIniciais).toEqual([]);
+
+    for (const classe of CLASSES) {
+      const gerada = gerarClassePersonalizada(`Um conceito de ${classe.nome}`, CLASSES);
+      expect(gerada.armasIniciais.length, classe.id).toBeGreaterThanOrEqual(1);
+      expect(gerada.armasIniciais.length, classe.id).toBeLessThanOrEqual(MAX_ITENS_NARRATIVOS_CLASSE);
+      expect(gerada.magiasIniciais.length, classe.id).toBeLessThanOrEqual(MAX_ITENS_NARRATIVOS_CLASSE);
+      for (const item of [...gerada.armasIniciais, ...gerada.magiasIniciais]) {
+        expect(item.trim().length, `${classe.id}: ${item}`).toBeGreaterThanOrEqual(2);
+        expect(item.trim().length, `${classe.id}: ${item}`).toBeLessThanOrEqual(LIMITE_ITEM_NARRATIVO_CLASSE);
+      }
     }
   });
 
@@ -275,11 +308,65 @@ describe('classe personalizada local', () => {
       nome: gerada.nome,
       personalizada: true,
       descricao: gerada.descricao,
+      armasIniciais: gerada.armasIniciais,
+      magiasIniciais: gerada.magiasIniciais,
     });
     expect(ficha.pvMaximo).toBe(21);
     expect(ficha.defesa).toBe(13);
     expect(ficha.periciasTreinadas).toEqual(['furtividade', 'investigacao', 'percepcao', 'sobrevivencia']);
+    expect(ficha.inventario.map((item) => item.nome)).toEqual([
+      'Espada curta',
+      'Arco curto',
+      'Manto de viagem',
+      'Mapa rasgado do porto',
+    ]);
     expect(characterSheetSchema.safeParse(ficha).success).toBe(true);
+  });
+
+  it('mantém as armas e magias narrativas como dados da classe, sem alterar inventário nem regras', () => {
+    const gerada = gerarClassePersonalizada(textoLadina, CLASSES);
+    const personalizada = {
+      ...gerada,
+      nome: 'Arqueiro Arcano',
+      descricao: 'Um arqueiro que canaliza magia pela ponta das flechas.',
+      armasIniciais: ['  Arco élfico  ', 'Flechas de prata'],
+      magiasIniciais: ['  Flecha de luz  '],
+    };
+    const rascunho: RascunhoPersonagem = {
+      ...rascunhoViajante(),
+      classePersonalizada: personalizada,
+    };
+    expect(validarRascunho(rascunho, CLASSES)).toEqual([]);
+
+    const ficha = criarFicha(rascunho, placeholderWorld);
+    expect(ficha.classe.armasIniciais).toEqual(['Arco élfico', 'Flechas de prata']);
+    expect(ficha.classe.magiasIniciais).toEqual(['Flecha de luz']);
+    expect(ficha.inventario.map((item) => item.nome)).toEqual([
+      'Espada curta',
+      'Arco curto',
+      'Manto de viagem',
+      'Mapa rasgado do porto',
+    ]);
+    expect(ficha.inventario.some((item) => item.nome === 'Arco élfico')).toBe(false);
+    expect(ficha.pvMaximo).toBe(21);
+    expect(ficha.defesa).toBe(13);
+    expect(characterSheetSchema.safeParse(ficha).success).toBe(true);
+
+    const semCamposNovos = characterSheetSchema.parse({
+      ...ficha,
+      classe: {
+        id: ficha.classe.id,
+        nome: ficha.classe.nome,
+        personalizada: true,
+        descricao: ficha.classe.descricao,
+        atributoChave: ficha.classe.atributoChave,
+        pvInicial: ficha.classe.pvInicial,
+        pvPorNivel: ficha.classe.pvPorNivel,
+        defesaBase: ficha.classe.defesaBase,
+      },
+    });
+    expect(semCamposNovos.classe.armasIniciais).toEqual([]);
+    expect(semCamposNovos.classe.magiasIniciais).toEqual([]);
   });
 
   it('rejeita classe personalizada incoerente com o pacote ou com campos vazios', () => {
@@ -296,6 +383,57 @@ describe('classe personalizada local', () => {
       classePersonalizada: { ...gerada, pacoteId: 'inexistente' },
     });
     expect(validarRascunho(pacoteInexistente, CLASSES)[0]?.campo).toBe('classe');
+  });
+
+  it('valida os limites das armas e magias iniciais narrativas', () => {
+    const gerada = gerarClassePersonalizada(textoLadina, CLASSES);
+    const base = rascunhoGuerreiro({
+      classePersonalizada: { ...gerada, pacoteId: 'guerreiro', armasIniciais: [], magiasIniciais: [] },
+    });
+
+    expect(validarRascunho(base, CLASSES)).toEqual([
+      { campo: 'classe', mensagem: 'Informe de 1 a 4 armas iniciais para a classe personalizada.' },
+    ]);
+
+    const armasDemais = rascunhoGuerreiro({
+      classePersonalizada: {
+        ...gerada,
+        pacoteId: 'guerreiro',
+        armasIniciais: ['a', 'b', 'c', 'd', 'e'],
+        magiasIniciais: [],
+      },
+    });
+    expect(validarRascunho(armasDemais, CLASSES)[0]?.campo).toBe('classe');
+
+    const armaLonga = rascunhoGuerreiro({
+      classePersonalizada: {
+        ...gerada,
+        pacoteId: 'guerreiro',
+        armasIniciais: ['x'.repeat(LIMITE_ITEM_NARRATIVO_CLASSE + 1)],
+        magiasIniciais: [],
+      },
+    });
+    expect(validarRascunho(armaLonga, CLASSES)[0]?.campo).toBe('classe');
+
+    const magiasDemais = rascunhoGuerreiro({
+      classePersonalizada: {
+        ...gerada,
+        pacoteId: 'guerreiro',
+        armasIniciais: ['Espada curta'],
+        magiasIniciais: ['a', 'b', 'c', 'd', 'e'],
+      },
+    });
+    expect(validarRascunho(magiasDemais, CLASSES)[0]?.campo).toBe('classe');
+
+    const magiaVazia = rascunhoGuerreiro({
+      classePersonalizada: {
+        ...gerada,
+        pacoteId: 'guerreiro',
+        armasIniciais: ['Espada curta'],
+        magiasIniciais: [' '],
+      },
+    });
+    expect(validarRascunho(magiaVazia, CLASSES)[0]?.campo).toBe('classe');
   });
 });
 

@@ -430,7 +430,9 @@ describe('App — Mesa de prova', () => {
 
     await user.click(within(dialog).getByRole('radio', { name: /OpenRouter/ }));
     expect(within(dialog).getByLabelText('Chave de API', { selector: 'input' })).toHaveValue('');
-    expect(within(dialog).getByLabelText('Modelo', { selector: 'select' })).toHaveValue('z-ai/glm-5.3:free');
+    expect(within(dialog).getByLabelText('Modelo', { selector: 'select' })).toHaveValue(
+      'nvidia/nemotron-3.5-super-vl:free',
+    );
 
     await user.selectOptions(within(dialog).getByLabelText('Modelo', { selector: 'select' }), '__custom__');
     const customInput = within(dialog).getByLabelText('ID do modelo personalizado');
@@ -552,6 +554,45 @@ describe('App — Mesa de prova', () => {
     expect(within(sheet).getByText('Intimidação').closest('li')?.querySelector('.skill-dot')).toHaveClass(
       'is-trained',
     );
+  });
+
+  it('abre as configurações pela criação e usa a assistência de IA de aparência com confirmação', async () => {
+    const user = userEvent.setup();
+    const refinada = 'Olhos cinzentos e casaco de lã gasto, atenta à porta.';
+    const fetchMock = stubFetch(async (_url, init) => {
+      const system = sistemaDe(init);
+      if (system.includes('assistente de criação')) {
+        return geminiHttpResponse({ texto: refinada });
+      }
+      throw new Error('chamada inesperada ao provedor');
+    });
+
+    render(<App />);
+    await user.type(screen.getByLabelText('Nome'), 'Bruna');
+    await user.click(screen.getByRole('button', { name: 'Continuar' }));
+    const aparencia = screen.getByLabelText('Aparência');
+    await user.type(aparencia, 'jovem de olhos cinzentos');
+    await user.click(screen.getByRole('button', { name: 'Configurar IA' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+    await user.type(
+      within(dialog).getByLabelText('Chave de API', { selector: 'input' }),
+      GEMINI_CONFIG.apiKey,
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Salvar e usar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Interpretar aparência com IA' }));
+    const proposta = await screen.findByRole('region', { name: 'Proposta de aparência da IA' });
+    expect(aparencia).toHaveValue('jovem de olhos cinzentos');
+    expect(within(proposta).getByText(refinada)).toBeInTheDocument();
+    await user.click(within(proposta).getByRole('button', { name: 'Aplicar à aparência' }));
+    expect(aparencia).toHaveValue(refinada);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const body = bodyOf(fetchMock.mock.calls[0]?.[1]);
+    expect((body.generationConfig as Record<string, unknown>).maxOutputTokens).toBe(2048);
   });
 });
 

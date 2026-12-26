@@ -347,6 +347,8 @@ describe('Ruleset d20-medio v0.1.0 — aplicarEfeitos e resumirParaIA', () => {
         nome: 'Sombra do Cais',
         personalizada: true,
         descricao: 'Uma leitura do jogador.',
+        armasIniciais: ['Arco élfico', 'Flechas de prata'],
+        magiasIniciais: ['Flecha de luz'],
       },
     };
 
@@ -360,8 +362,39 @@ describe('Ruleset d20-medio v0.1.0 — aplicarEfeitos e resumirParaIA', () => {
     expect(linhas[1]).toBe(`Aparência: ${'a'.repeat(159)}…`);
     expect(linhas[2]).toBe(`História: ${'A'.repeat(100)} ${'B'.repeat(138)}…`);
     expect(linhas[3]).toBe(`Companheiro: Animal Corvo — ${'d'.repeat(159)}…`);
+    expect(linhas[4]).toBe(
+      'Classe personalizada: Uma leitura do jogador. Armas iniciais: Arco élfico, Flechas de prata; Magias iniciais: Flecha de luz.',
+    );
     expect(linhas.length).toBeLessThanOrEqual(12);
     expect(resumo).not.toContain('segunda linha');
+  });
+
+  it('omite a linha de classe personalizada para classes padrão e corta os detalhes longos', () => {
+    const ruleset = criarRulesetD20Medio();
+    const padrao = ruleset.resumirParaIA(base());
+    expect(padrao).not.toContain('Classe personalizada:');
+
+    const estado = base();
+    if (!estado.personagem) {
+      throw new Error('Fixture sem personagem.');
+    }
+    estado.personagem = {
+      ...estado.personagem,
+      classe: {
+        ...estado.personagem.classe,
+        nome: 'Classe Longa',
+        personalizada: true,
+        descricao: `Descrição ${'x'.repeat(300)}`,
+        armasIniciais: ['Arma longa'],
+        magiasIniciais: ['Magia longa'],
+      },
+    };
+    const resumo = ruleset.resumirParaIA(estado);
+    const linha = resumo.split('\n').find((item) => item.startsWith('Classe personalizada:'));
+    expect(linha).toBeDefined();
+    expect(linha!.length).toBeLessThanOrEqual('Classe personalizada: '.length + 160);
+    expect(linha!.endsWith('…')).toBe(true);
+    expect(resumo.split('\n').length).toBeLessThanOrEqual(12);
   });
 
   it('inclui aparência e companheiro curtos e só abre linha de história quando o cabeçalho corta', () => {

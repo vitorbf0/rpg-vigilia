@@ -95,7 +95,11 @@ describe('keyStore', () => {
     vi.stubGlobal('__VIGILIA_DEV_KEYS__', { gemini: '', openrouter: 'sk-or-dev' });
 
     expect(loadAISettings()).toEqual({
-      config: { provider: 'openrouter', apiKey: 'sk-or-dev', model: 'z-ai/glm-5.3:free' },
+      config: {
+        provider: 'openrouter',
+        apiKey: 'sk-or-dev',
+        model: 'nvidia/nemotron-3.5-super-vl:free',
+      },
       remember: false,
       dev: true,
     });

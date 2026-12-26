@@ -11,6 +11,9 @@ export const LIMITE_APARENCIA = 250;
 export const LIMITE_HISTORIA = 600;
 export const LIMITE_DESCRICAO_COMPANHEIRO = 250;
 export const LIMITE_TEXTO_CLASSE_PERSONALIZADA = 200;
+/** Limite de cada arma ou magia inicial narrativa da classe personalizada. */
+export const LIMITE_ITEM_NARRATIVO_CLASSE = 60;
+export const MAX_ITENS_NARRATIVOS_CLASSE = 4;
 
 export const generoPersonagemSchema = z.enum(['homem', 'mulher', 'nao_informar']);
 export type GeneroPersonagem = z.infer<typeof generoPersonagemSchema>;
@@ -52,6 +55,15 @@ export const characterClassSnapshotSchema = z.object({
   /** Verdadeiro quando o jogador criou uma classe narrativa mapeada para este pacote. */
   personalizada: z.boolean().default(false),
   descricao: z.string().trim().min(2).max(240).optional(),
+  /** Armas e magias iniciais são narrativas (sem efeito mecânico nesta fase). */
+  armasIniciais: z
+    .array(z.string().trim().min(2).max(LIMITE_ITEM_NARRATIVO_CLASSE))
+    .max(MAX_ITENS_NARRATIVOS_CLASSE)
+    .default([]),
+  magiasIniciais: z
+    .array(z.string().trim().min(2).max(LIMITE_ITEM_NARRATIVO_CLASSE))
+    .max(MAX_ITENS_NARRATIVOS_CLASSE)
+    .default([]),
   atributoChave: attributeIdSchema,
   pvInicial: z.number().int().min(1).max(100),
   pvPorNivel: z.number().int().min(0).max(50),
@@ -133,6 +145,10 @@ export interface ClassePersonalizada {
   pacoteId: string;
   forte: string;
   fraco: string;
+  /** Armas iniciais narrativas (não entram no inventário nem alteram regras). */
+  armasIniciais: string[];
+  /** Magias iniciais narrativas (não alteram dados nem regras nesta fase). */
+  magiasIniciais: string[];
 }
 
 export interface RascunhoPersonagem {
@@ -223,6 +239,32 @@ function validarClassePersonalizada(
   }
   if (personalizada.forte.trim().length === 0 || personalizada.fraco.trim().length === 0) {
     return { campo: 'classe', mensagem: 'A classe personalizada precisa de um ponto forte e de um limite.' };
+  }
+  const armas = (personalizada.armasIniciais ?? []).map((item) => item.trim());
+  if (armas.length < 1 || armas.length > MAX_ITENS_NARRATIVOS_CLASSE) {
+    return {
+      campo: 'classe',
+      mensagem: `Informe de 1 a ${MAX_ITENS_NARRATIVOS_CLASSE} armas iniciais para a classe personalizada.`,
+    };
+  }
+  if (armas.some((item) => item.length < 2 || item.length > LIMITE_ITEM_NARRATIVO_CLASSE)) {
+    return {
+      campo: 'classe',
+      mensagem: `Cada arma inicial deve ter de 2 a ${LIMITE_ITEM_NARRATIVO_CLASSE} caracteres.`,
+    };
+  }
+  const magias = (personalizada.magiasIniciais ?? []).map((item) => item.trim());
+  if (magias.length > MAX_ITENS_NARRATIVOS_CLASSE) {
+    return {
+      campo: 'classe',
+      mensagem: `Informe até ${MAX_ITENS_NARRATIVOS_CLASSE} magias iniciais para a classe personalizada.`,
+    };
+  }
+  if (magias.some((item) => item.length < 2 || item.length > LIMITE_ITEM_NARRATIVO_CLASSE)) {
+    return {
+      campo: 'classe',
+      mensagem: `Cada magia inicial deve ter de 2 a ${LIMITE_ITEM_NARRATIVO_CLASSE} caracteres.`,
+    };
   }
   return null;
 }
@@ -362,6 +404,12 @@ export function criarFicha(
       nome: personalizada ? personalizada.nome.trim() : classe.nome,
       personalizada: Boolean(personalizada),
       descricao: personalizada ? personalizada.descricao.trim() : classe.descricao,
+      armasIniciais: personalizada
+        ? personalizada.armasIniciais.map((item) => item.trim())
+        : [],
+      magiasIniciais: personalizada
+        ? personalizada.magiasIniciais.map((item) => item.trim())
+        : [],
       atributoChave: classe.mecanica.atributoChave,
       pvInicial: classe.mecanica.pvInicial,
       pvPorNivel: classe.mecanica.pvPorNivel,
@@ -414,9 +462,9 @@ function contarCorrespondencias(tokens: readonly string[], palavras: readonly st
  */
 const PALAVRAS_ATRIBUTO: Record<AttributeId, readonly string[]> = {
   for: ['forca', 'forte', 'fisic', 'muscul', 'lutar', 'luta', 'espada', 'escudo', 'golpe', 'combate', 'guerreir', 'soldad', 'brutal', 'ataque', 'ombro'],
-  des: ['agil', 'rapid', 'furtiv', 'escond', 'precis', 'arco', 'flecha', 'reflex', 'acrobac', 'destreza', 'leve', 'silenci', 'esquiva', 'ladin', 'batedor', 'correr', 'equilibrio', 'rastr'],
+  des: ['agil', 'rapid', 'furtiv', 'escond', 'precis', 'arco', 'arqueir', 'flecha', 'reflex', 'acrobac', 'destreza', 'leve', 'silenci', 'esquiva', 'ladin', 'batedor', 'correr', 'equilibrio', 'rastr'],
   con: ['resist', 'vigor', 'saude', 'robust', 'duro', 'incans', 'folego', 'constitu', 'invern', 'frio', 'aguent', 'sobreviv', 'imune', 'cicatriz'],
-  int: ['estud', 'livro', 'conhec', 'magia', 'arcan', 'investig', 'memoria', 'astut', 'estrateg', 'runa', 'logica', 'cienc', 'curios', 'escola', 'alquim'],
+  int: ['estud', 'livro', 'conhec', 'magia', 'magic', 'arcan', 'investig', 'memoria', 'astut', 'estrateg', 'runa', 'logica', 'cienc', 'curios', 'escola', 'alquim'],
   sab: ['perceb', 'atent', 'intuic', 'instint', 'natureza', 'olhar', 'calma', 'vigia', 'sabedoria', 'orar', 'reza', 'templo', 'escuta', 'observ', 'cautel', 'sensat'],
   car: ['persuas', 'convers', 'carisma', 'lider', 'encant', 'engana', 'mentir', 'negoci', 'inspira', 'eloquen', 'seduz', 'convenc', 'discurso', 'confian', 'charm'],
 };
@@ -468,8 +516,8 @@ export function validarTextoClassePersonalizada(texto: string): string | null {
  */
 const PALAVRAS_PACOTE: Record<string, readonly string[]> = {
   guerreiro: ['guerra', 'luta', 'espada', 'escudo', 'armadura', 'soldad', 'mercen', 'combat', 'golpe', 'forca', 'forte', 'brutal', 'guarda', 'proteg', 'defend', 'ferro', 'aco', 'punho'],
-  batedor: ['batedor', 'ladr', 'ladin', 'furtiv', 'arco', 'flecha', 'rastr', 'cacador', 'sombra', 'espiao', 'assass', 'agil', 'rua', 'contraband', 'trilha', 'explor', 'leve', 'silenci', 'destreza', 'esconder', 'porto', 'cais'],
-  conjurador: ['mago', 'maga', 'magia', 'feiticeir', 'brux', 'arcan', 'estud', 'livro', 'runa', 'conjur', 'feitico', 'encant', 'erudit', 'escola', 'alquim', 'sabio', 'ciencia'],
+  batedor: ['batedor', 'ladr', 'ladin', 'furtiv', 'arco', 'arqueir', 'flecha', 'rastr', 'cacador', 'sombra', 'espiao', 'assass', 'agil', 'rua', 'contraband', 'trilha', 'explor', 'leve', 'silenci', 'destreza', 'esconder', 'porto', 'cais'],
+  conjurador: ['mago', 'maga', 'magia', 'magic', 'feiticeir', 'brux', 'arcan', 'estud', 'livro', 'runa', 'conjur', 'feitico', 'encant', 'erudit', 'escola', 'alquim', 'sabio', 'ciencia'],
   sacerdote: ['sacerdot', 'padre', 'freira', 'clero', 'divind', 'orar', 'oracao', 'templo', 'promessa', 'promet', 'amparo', 'santo', 'santa', 'rezar', 'reza', 'curar', 'cura', 'curandeir', 'medico', 'medica', 'monge'],
 };
 
@@ -478,6 +526,14 @@ const NOMES_CLASSE_PERSONALIZADA: Record<string, readonly string[]> = {
   batedor: ['Olho da Trilha', 'Sombra do Cais', 'Rastreador de Cinzas', 'Lâmina Silenciosa'],
   conjurador: ['Leitor de Runas', 'Voz das Cinzas', 'Selo Arcano', 'Chama de Estudo'],
   sacerdote: ['Voz do Amparo', 'Mão da Promessa', 'Sino da Fé', 'Guardião do Rito'],
+};
+
+/** Armas e magias iniciais narrativas do fallback local, por pacote mecânico. */
+const ARMAS_MAGIAS_PACOTE: Record<string, { armas: readonly string[]; magias: readonly string[] }> = {
+  guerreiro: { armas: ['Espada curta'], magias: [] },
+  batedor: { armas: ['Arco curto', 'Espada curta'], magias: [] },
+  conjurador: { armas: ['Cajado de cinza', 'Adaga'], magias: ['Leitura de Cinzas'] },
+  sacerdote: { armas: ['Maça de ferro', 'Escudo de madeira'], magias: ['Palavra de Amparo'] },
 };
 
 /**
@@ -515,11 +571,15 @@ export function gerarClassePersonalizada(
   const bruto = `${pacote.descricao} Leitura do jogador: “${textoLimpo}”.`;
   const descricao = bruto.length > 240 ? `${bruto.slice(0, 239).trimEnd()}…` : bruto;
 
+  const itensNarrativos = ARMAS_MAGIAS_PACOTE[pacote.id] ?? { armas: ['Adaga'], magias: [] };
+
   return {
     nome: nomes[indice]!,
     descricao,
     pacoteId: pacote.id,
     forte: pacote.forte,
     fraco: pacote.fraco,
+    armasIniciais: [...itensNarrativos.armas],
+    magiasIniciais: [...itensNarrativos.magias],
   };
 }

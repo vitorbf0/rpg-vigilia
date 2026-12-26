@@ -224,6 +224,11 @@ function createGeminiMock() {
     decisionRepairs: 0,
     outcomeRepairs: 0,
     errors429: 0,
+    creation: 0,
+    creationAppearance: 0,
+    creationHistory: 0,
+    creationClass: 0,
+    creationMaxTokens: [],
     lastDecisionRepairPrompt: '',
     lastOutcomeRepairPrompt: '',
   };
@@ -276,6 +281,35 @@ function createGeminiMock() {
       }
       await sleep(280);
       await fulfill({ ok: true, mensagem: 'O Mestre está pronto para narrar.' });
+      return;
+    }
+
+    if (systemText.includes('assistente de criação de personagem')) {
+      calls.creation += 1;
+      calls.creationMaxTokens.push(body?.generationConfig?.maxOutputTokens ?? null);
+      await sleep(140);
+      if (systemText.includes('ideia de aparência')) {
+        calls.creationAppearance += 1;
+        await fulfill({ texto: 'Olhos cinzentos e casaco de lã gasto, atenta à porta.' });
+        return;
+      }
+      if (systemText.includes('ideia de história')) {
+        calls.creationHistory += 1;
+        await fulfill({
+          texto:
+            'Helena foi templária até abandonar a ordem e chegou ao Vale da Cinza com uma pergunta guardada.',
+        });
+        return;
+      }
+      calls.creationClass += 1;
+      await fulfill({
+        nome: 'Arqueiro Arcano',
+        descricao:
+          'Um arqueiro que canaliza magia pela ponta das flechas e enxerga rastros na cinza.',
+        pacoteId: 'batedor',
+        armasIniciais: ['Arco élfico', 'Flechas de prata'],
+        magiasIniciais: ['Flecha de luz'],
+      });
       return;
     }
 
@@ -456,6 +490,13 @@ async function noHorizontalOverflow(page, label) {
 async function settleFonts(page) {
   await page.evaluate(() => document.fonts.ready);
   await sleep(150);
+}
+
+async function estaVisivel(locator, timeout = 3000) {
+  return locator
+    .waitFor({ state: 'visible', timeout })
+    .then(() => true)
+    .catch(() => false);
 }
 
 async function screenshot(page, name) {
@@ -663,6 +704,10 @@ async function run() {
     'validação do passo 1 exige nome',
   );
 
+  check(
+    await page.getByRole('button', { name: 'Aldric', exact: true }).isVisible(),
+    'sugestões locais incluem nomes de fantasia sem IA',
+  );
   await page.getByRole('button', { name: 'Bruna', exact: true }).click();
   check((await page.locator('#character-name').inputValue()) === 'Bruna', 'chip de nome sugerido preenche o campo');
   await page.getByRole('button', { name: 'Continuar' }).click();
@@ -673,6 +718,14 @@ async function run() {
     (await creationProgress.getAttribute('aria-valuenow')) === '2' &&
       (await page.locator('[aria-current="step"]').innerText()).includes('Descrição'),
     'passo 2 (Descrição) marcado no progresso',
+  );
+  check(
+    await page.getByText(/A IA é opcional\. Sem uma chave configurada/).isVisible(),
+    'criação sem chave explica que a IA é opcional',
+  );
+  check(
+    (await page.getByRole('button', { name: 'Interpretar aparência com IA' }).count()) === 0,
+    'sem chave não oferece interpretação de aparência com IA',
   );
   await page.locator('label.segmented-option', { hasText: 'Mulher' }).click();
   await page.getByRole('button', { name: 'Usar sugestão: Cansado do porto' }).click();
@@ -713,10 +766,21 @@ async function run() {
   );
 
   await page.getByRole('button', { name: 'Crie a sua' }).click();
+  const painelClasse = page.locator('.custom-class-panel');
+  check(
+    await painelClasse.getByText(/A IA é opcional\. Sem uma chave configurada/).isVisible(),
+    'classe personalizada sem chave mantém o fallback local',
+  );
+  check(
+    (await page.getByRole('button', { name: 'Interpretar classe com IA' }).count()) === 0,
+    'sem chave não oferece interpretação de classe com IA',
+  );
   await page.locator('#custom-class-text').fill('Uma ladina que vive nas sombras, usa arco e segue rastros');
   await page.getByRole('button', { name: 'Gerar classe' }).click();
   const classeGerada = page.getByRole('region', { name: 'Classe personalizada gerada' });
   check(await classeGerada.getByText('Olho da Trilha').isVisible(), 'classe personalizada gera nome próprio');
+  check(await classeGerada.getByText('Arco curto').isVisible(), 'classe local exibe armas iniciais narrativas');
+  check(await classeGerada.getByText('Nenhuma').isVisible(), 'classe local sem magias exibe “Nenhuma”');
   await page.getByRole('button', { name: 'Gerar de novo' }).click();
   check(await classeGerada.getByText('Sombra do Cais').isVisible(), '“Gerar de novo” percorre variação de nome');
 
@@ -808,7 +872,19 @@ async function run() {
   // 5. Trocar para OpenRouter e voltar limpa o formulário
   await dialog.locator('label.provider-card', { hasText: 'OpenRouter' }).click();
   check((await page.locator('#api-key').inputValue()) === '', 'trocar de provedor limpa a chave digitada');
-  check((await page.locator('#model-select').inputValue()).startsWith('z-ai/'), 'trocar de provedor seleciona o modelo padrão do OpenRouter');
+  check(
+    (await page.locator('#model-select').inputValue()) === 'nvidia/nemotron-3.5-super-vl:free',
+    'trocar de provedor seleciona Nemotron 3.5 Super VL como padrão do OpenRouter',
+  );
+  const modelosOpenRouter = await page
+    .locator('#model-select option')
+    .evaluateAll((options) => options.map((option) => option.value));
+  check(
+    ['nvidia/nemotron-3.5-super-vl:free', 'nvidia/nemotron-3.5-lightning:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'].every(
+      (id) => modelosOpenRouter.includes(id),
+    ),
+    'catálogo OpenRouter lista os três modelos Nemotron',
+  );
   await dialog.locator('label.provider-card', { hasText: 'Google Gemini' }).click();
 
   // 6. Chave válida: teste de conexão
@@ -1349,6 +1425,219 @@ async function run() {
   await screenshot(mobilePage, '15-mobile-criacao-personagem.png');
   check(mobileErrors.length === 0, `sem erros na criação mobile (${mobileErrors.join(' | ') || 'nenhum'})`);
   await mobileContext.close();
+
+  // 13b. Assistência de IA na criação (rede interceptada; sem provedor real)
+  const aiContext = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    locale: 'pt-BR',
+    colorScheme: 'dark',
+    reducedMotion: 'no-preference',
+  });
+  const aiPage = await aiContext.newPage();
+  const aiErrors = [];
+  aiPage.on('pageerror', (error) => aiErrors.push(error.message));
+  aiPage.on('console', (message) => {
+    if (message.type() === 'error') {
+      aiErrors.push(message.text());
+    }
+  });
+  const aiGemini = createGeminiMock();
+  await aiContext.route('https://generativelanguage.googleapis.com/**', aiGemini.handler);
+  await aiPage.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await aiPage.evaluate(() => {
+    sessionStorage.setItem(
+      'vigilia.ai.session.v1',
+      JSON.stringify({
+        provider: 'gemini',
+        apiKey: 'AIza-chave-ficticia-de-teste',
+        model: 'gemini-3.8-flash',
+      }),
+    );
+  });
+  await aiPage.reload({ waitUntil: 'networkidle' });
+  await settleFonts(aiPage);
+  check(
+    await aiPage.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }).isVisible(),
+    'criação com chave configurada abre normalmente',
+  );
+
+  await aiPage.getByRole('button', { name: 'Helena', exact: true }).click();
+  check((await aiPage.locator('#character-name').inputValue()) === 'Helena', 'nome sugerido localmente preenche o campo');
+  await aiPage.getByRole('button', { name: 'Continuar' }).click();
+
+  const aparenciaIA = aiPage.locator('#character-appearance');
+  await aparenciaIA.fill('jovem de olhos cinzentos e casaco gasto');
+  await aiPage.getByRole('button', { name: 'Interpretar aparência com IA' }).click();
+  const propostaAparencia = aiPage.getByRole('region', { name: 'Proposta de aparência da IA' });
+  await propostaAparencia.waitFor({ state: 'visible' });
+  check(
+    (await propostaAparencia.innerText()).includes('Olhos cinzentos e casaco de lã gasto, atenta à porta.'),
+    'IA propõe aparência refinada em pt-BR',
+  );
+  check(
+    (await aparenciaIA.inputValue()) === 'jovem de olhos cinzentos e casaco gasto',
+    'proposta de aparência não altera o campo sem confirmação',
+  );
+  await propostaAparencia.getByRole('button', { name: 'Aplicar à aparência' }).click();
+  check(
+    (await aparenciaIA.inputValue()) === 'Olhos cinzentos e casaco de lã gasto, atenta à porta.',
+    'aparência é aplicada somente após o clique de confirmação',
+  );
+  check(
+    (await aiPage.getByRole('region', { name: 'Proposta de aparência da IA' }).count()) === 0,
+    'cartão de proposta de aparência some após aplicar',
+  );
+  await aiPage.locator('label.segmented-option', { hasText: 'Mulher' }).click();
+  await aiPage.getByRole('button', { name: 'Continuar' }).click();
+
+  const historiaIA = aiPage.locator('#character-origin');
+  await historiaIA.fill('templária que abandonou a ordem');
+  await aiPage.getByRole('button', { name: 'Interpretar história com IA' }).click();
+  const propostaHistoria = aiPage.getByRole('region', { name: 'Proposta de história da IA' });
+  await propostaHistoria.waitFor({ state: 'visible' });
+  check(
+    (await propostaHistoria.innerText()).includes('Helena foi templária até abandonar a ordem'),
+    'IA propõe história refinada preservando o nome',
+  );
+  check(
+    (await historiaIA.inputValue()) === 'templária que abandonou a ordem',
+    'proposta de história não substitui o campo sem confirmação',
+  );
+  await propostaHistoria.getByRole('button', { name: 'Descartar' }).click();
+  check(
+    (await aiPage.getByRole('region', { name: 'Proposta de história da IA' }).count()) === 0 &&
+      (await historiaIA.inputValue()) === 'templária que abandonou a ordem',
+    'descartar proposta de história preserva o texto digitado',
+  );
+  await aiPage.getByRole('button', { name: 'Interpretar história com IA' }).click();
+  await propostaHistoria.waitFor({ state: 'visible' });
+  await propostaHistoria.getByRole('button', { name: 'Aplicar à história' }).click();
+  check(
+    (await historiaIA.inputValue()).startsWith('Helena foi templária até abandonar a ordem'),
+    'história é aplicada somente após o clique de confirmação',
+  );
+  await aiPage.getByRole('button', { name: 'Continuar' }).click();
+  await aiPage.getByRole('button', { name: 'Continuar' }).click();
+
+  await aiPage.getByRole('button', { name: 'Crie a sua' }).click();
+  await aiPage.locator('#custom-class-text').fill('arqueiro com poderes mágicos');
+  await aiPage.getByRole('button', { name: 'Interpretar classe com IA' }).click();
+  const propostaClasse = aiPage.getByRole('region', { name: 'Proposta de classe da IA' });
+  await propostaClasse.waitFor({ state: 'visible' });
+  const textoPropostaClasse = await propostaClasse.innerText();
+  check(
+    textoPropostaClasse.includes('Arqueiro Arcano') &&
+      textoPropostaClasse.includes('Base mecânica: Batedor (draft)'),
+    'IA interpreta a classe e propõe nome com pacote mecânico do Ruleset',
+  );
+  check(
+    textoPropostaClasse.includes('Arco élfico') &&
+      textoPropostaClasse.includes('Flechas de prata') &&
+      textoPropostaClasse.includes('Flecha de luz'),
+    'proposta de classe exibe armas e magias iniciais narrativas',
+  );
+  check(
+    textoPropostaClasse.includes('Move-se sem ser notado') &&
+      textoPropostaClasse.includes('Aguenta poucos golpes'),
+    'proposta de classe exibe FORTE e FRACO vindos do pacote local',
+  );
+  const previewIA = aiPage.getByRole('complementary', { name: 'Prévia da ficha' });
+  check(
+    (await previewIA.innerText()).includes('Classe a escolher') &&
+      (await aiPage.getByRole('region', { name: 'Classe personalizada gerada' }).count()) === 0,
+    'proposta de classe não altera a ficha antes da confirmação',
+  );
+  await noHorizontalOverflow(aiPage, 'desktop criação IA');
+  await settleFonts(aiPage);
+  await screenshot(aiPage, '16-desktop-criacao-ia.png');
+  await propostaClasse.getByRole('button', { name: 'Aplicar proposta' }).click();
+  const classeGeradaIA = aiPage.getByRole('region', { name: 'Classe personalizada gerada' });
+  const textoClasseGerada = await classeGeradaIA.innerText();
+  check(
+    textoClasseGerada.includes('Arqueiro Arcano') &&
+      textoClasseGerada.includes('Arco élfico') &&
+      textoClasseGerada.includes('Flecha de luz'),
+    'classe interpretada pela IA é aplicada com kit narrativo após confirmação',
+  );
+  check(
+    (await previewIA.innerText()).includes('Arqueiro Arcano · Nível 1'),
+    'prévia viva atualiza com a classe confirmada',
+  );
+  await aiPage.locator('label.skill-option', { hasText: 'Acrobacia' }).click();
+  await aiPage.locator('label.skill-option', { hasText: 'Atletismo' }).click();
+  check(
+    (await aiPage.locator('.choice-count').innerText()).includes('2 de 2'),
+    'perícias da classe personalizada continuam vindo do pacote local',
+  );
+  await aiPage.getByRole('button', { name: 'Continuar' }).click();
+  const reviewIA = aiPage.getByRole('region', { name: 'Revise sua ficha' });
+  check(
+    (await reviewIA.innerText()).includes('Arqueiro Arcano') &&
+      (await reviewIA.innerText()).includes('Helena'),
+    'revisão resume nome local e classe confirmada',
+  );
+  await aiPage.getByRole('button', { name: 'Iniciar aventura' }).click();
+  await aiPage.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+  const fichaIA = aiPage.getByRole('complementary', { name: 'Ficha e relações' });
+  const textoFichaIA = await fichaIA.innerText();
+  check(textoFichaIA.includes('Arqueiro Arcano · Nível 1'), 'ficha viva mostra a classe personalizada da IA');
+  check(
+    textoFichaIA.includes('Classe personalizada · base Batedor (draft)'),
+    'ficha viva informa a base mecânica vinda do Ruleset',
+  );
+  const fichaIALower = textoFichaIA.toLowerCase();
+  check(
+    fichaIALower.includes('armas iniciais') && textoFichaIA.includes('Arco élfico · Flechas de prata'),
+    'ficha viva exibe as armas iniciais narrativas',
+  );
+  check(
+    fichaIALower.includes('magias iniciais') && textoFichaIA.includes('Flecha de luz'),
+    'ficha viva exibe as magias iniciais narrativas',
+  );
+  check(
+    (await fichaIA.getByRole('group', { name: 'Estatísticas vitais' }).innerText()).includes('21/21'),
+    'PV da classe personalizada continuam derivados do pacote mecânico',
+  );
+  await settleFonts(aiPage);
+  await screenshot(aiPage, '16b-desktop-ficha-classe-ia.png');
+  check(
+    aiGemini.calls.creationAppearance === 1 &&
+      aiGemini.calls.creationHistory === 2 &&
+      aiGemini.calls.creationClass === 1,
+    'assistência de criação fez apenas as chamadas pedidas pelo jogador',
+  );
+  check(
+    aiGemini.calls.creationMaxTokens.length === 4 &&
+      aiGemini.calls.creationMaxTokens.every((value) => value === 2048),
+    'assistência de criação usa orçamento de 2048 tokens por chamada',
+  );
+
+  // Voltar à criação mantendo a chave e simular falta de conexão.
+  await fichaIA.getByRole('button', { name: 'Criar outro personagem' }).click();
+  await aiPage.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }).waitFor({ state: 'visible' });
+  await aiContext.setOffline(true);
+  check(
+    await estaVisivel(aiPage.getByText(/Você está offline\. A criação continua disponível/)),
+    'aviso de offline na criação explica que o fallback local segue disponível',
+  );
+  await aiPage.locator('#character-name').fill('Bruna');
+  await aiPage.getByRole('button', { name: 'Continuar' }).click();
+  check(
+    await estaVisivel(aiPage.getByText(/Você está offline\. A assistência de IA precisa de conexão/)),
+    'passo de descrição offline explica a indisponibilidade da IA',
+  );
+  check(
+    (await aiPage.getByRole('button', { name: 'Interpretar aparência com IA' }).count()) === 0,
+    'offline não oferece interpretação de aparência com IA',
+  );
+  await aiPage.getByRole('button', { name: 'Usar sugestão: Cansado do porto' }).click();
+  check(
+    (await aiPage.locator('#character-appearance').inputValue()).startsWith('Olhos cinzentos'),
+    'sugestões locais continuam funcionando offline',
+  );
+  await aiContext.setOffline(false);
+  check(aiErrors.length === 0, `sem erros na criação com IA (${aiErrors.join(' | ') || 'nenhum'})`);
+  await aiContext.close();
 
   // 14. Sem erros de console/página
   check(pageErrors.length === 0, `sem erros de página (${pageErrors.join(' | ') || 'nenhum'})`);

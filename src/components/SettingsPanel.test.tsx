@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LoadedAISettings } from '../ai/keyStore';
@@ -60,6 +60,41 @@ describe('SettingsPanel — modo econômico', () => {
     const offToggle = screen.getByRole('checkbox', { name: /modo econômico/i });
     await user.click(offToggle);
     expect(onModoEconomicoChange).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('SettingsPanel — presets OpenRouter (D-031)', () => {
+  it('mostra os seis presets e usa o Nemotron Super VL como padrão ao escolher OpenRouter', async () => {
+    vi.stubGlobal('__VIGILIA_DEV_KEYS__', null);
+    renderPanel(null);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('radio', { name: /OpenRouter/ }));
+    const select = screen.getByLabelText('Modelo', { selector: 'select' }) as HTMLSelectElement;
+    const options = within(select)
+      .getAllByRole('option')
+      .map((option) => option.getAttribute('value'));
+
+    expect(select.value).toBe('nvidia/nemotron-3.5-super-vl:free');
+    expect(options).toEqual([
+      'nvidia/nemotron-3.5-super-vl:free',
+      'nvidia/nemotron-3.5-lightning:free',
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      'z-ai/glm-5.3:free',
+      'openrouter/free',
+      'google/gemma-4-31b-it:free',
+      '__custom__',
+    ]);
+  });
+
+  it('preserva o modelo salvo de uma configuração OpenRouter existente', () => {
+    vi.stubGlobal('__VIGILIA_DEV_KEYS__', null);
+    renderPanel({
+      config: { provider: 'openrouter', apiKey: 'sk-or-v1-salva', model: 'z-ai/glm-5.3:free' },
+      remember: false,
+    });
+
+    expect(screen.getByLabelText('Modelo', { selector: 'select' })).toHaveValue('z-ai/glm-5.3:free');
   });
 });
 

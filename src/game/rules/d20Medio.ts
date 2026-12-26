@@ -231,6 +231,7 @@ const LIMITE_ORIGEM_CABECALHO = 80;
 const LIMITE_HISTORIA_RESUMO = 240;
 const LIMITE_APARENCIA_RESUMO = 160;
 const LIMITE_COMPANHEIRO_RESUMO = 160;
+const LIMITE_CLASSE_PERSONALIZADA_RESUMO = 160;
 
 function normalizarTextoResumo(texto: string): string {
   return texto.replace(/\s+/g, ' ').trim();
@@ -278,6 +279,36 @@ function resumirParaIA(estado: CampaignState): string {
       const detalhe =
         descricao.length > 0 ? ` — ${cortarTextoResumo(descricao, LIMITE_COMPANHEIRO_RESUMO)}` : '';
       linhas.push(`Companheiro: ${encerrarResumo(`${tipo} ${nome}${detalhe}`)}`);
+    }
+    if (ficha.classe.personalizada) {
+      const partesClasse: string[] = [];
+      const descricaoClasse = normalizarTextoResumo(ficha.classe.descricao ?? '');
+      if (descricaoClasse.length > 0) {
+        partesClasse.push(encerrarResumo(descricaoClasse));
+      }
+      const kitClasse: string[] = [];
+      const armasClasse = ficha.classe.armasIniciais
+        .map(normalizarTextoResumo)
+        .filter((item) => item.length > 0);
+      if (armasClasse.length > 0) {
+        kitClasse.push(`Armas iniciais: ${armasClasse.join(', ')}`);
+      }
+      const magiasClasse = ficha.classe.magiasIniciais
+        .map(normalizarTextoResumo)
+        .filter((item) => item.length > 0);
+      if (magiasClasse.length > 0) {
+        kitClasse.push(`Magias iniciais: ${magiasClasse.join(', ')}`);
+      }
+      if (kitClasse.length > 0) {
+        partesClasse.push(encerrarResumo(kitClasse.join('; ')));
+      }
+      if (partesClasse.length > 0) {
+        linhas.push(
+          `Classe personalizada: ${encerrarResumo(
+            cortarTextoResumo(partesClasse.join(' '), LIMITE_CLASSE_PERSONALIZADA_RESUMO),
+          )}`,
+        );
+      }
     }
     linhas.push(
       `Atributos: ${ATRIBUTOS.map(

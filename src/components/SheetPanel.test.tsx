@@ -91,10 +91,14 @@ describe('SheetPanel — ficha viva e relações', () => {
   });
 
   it('mostra aparência, história, companheiro e classe personalizada', () => {
-    const personalizada = gerarClassePersonalizada(
-      'Uma ladina que vive nas sombras, usa arco e segue rastros',
-      placeholderWorld.classesBase,
-    );
+    const personalizada = {
+      ...gerarClassePersonalizada(
+        'Uma ladina que vive nas sombras, usa arco e segue rastros',
+        placeholderWorld.classesBase,
+      ),
+      armasIniciais: ['Arco élfico', 'Flechas de prata'],
+      magiasIniciais: ['Flecha de luz'],
+    };
     const ficha: CharacterSheet = criarFicha(
       {
         ...rascunhoViajante(),
@@ -128,6 +132,10 @@ describe('SheetPanel — ficha viva e relações', () => {
     expect(within(panel).getByText(`${personalizada.nome} · Nível 1`)).toBeInTheDocument();
     expect(within(panel).getByText('Classe personalizada · base Batedor (draft)')).toBeInTheDocument();
     expect(within(panel).getByText(personalizada.descricao)).toBeInTheDocument();
+    expect(within(panel).getByText('Armas iniciais')).toBeInTheDocument();
+    expect(within(panel).getByText('Arco élfico · Flechas de prata')).toBeInTheDocument();
+    expect(within(panel).getByText('Magias iniciais')).toBeInTheDocument();
+    expect(within(panel).getByText('Flecha de luz')).toBeInTheDocument();
 
     const historia = within(panel)
       .getByRole('heading', { name: 'Retrato e história' })
@@ -154,6 +162,8 @@ describe('SheetPanel — ficha viva e relações', () => {
     expect(escopo.getByText('Vale da Cinza')).toBeInTheDocument();
     expect(escopo.getByText('Nenhum (lobo solitário).')).toBeInTheDocument();
     expect(within(panel).queryByText(/Classe personalizada/)).not.toBeInTheDocument();
+    expect(within(panel).queryByText('Armas iniciais')).not.toBeInTheDocument();
+    expect(within(panel).queryByText('Magias iniciais')).not.toBeInTheDocument();
   });
 
   it('oferece criar outro personagem a partir da ficha', async () => {
