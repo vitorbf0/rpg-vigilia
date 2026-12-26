@@ -253,6 +253,8 @@ export function CharacterCreation({
   const [modoPersonalizada, setModoPersonalizada] = useState(false);
   const [textoClassePersonalizada, setTextoClassePersonalizada] = useState('');
   const [variacaoClassePersonalizada, setVariacaoClassePersonalizada] = useState(0);
+  /** Origem da última classe personalizada aplicada: só a local pode ser regenerada no cliente. */
+  const [classeGeradaLocalmente, setClasseGeradaLocalmente] = useState(false);
   const [iaAparencia, setIaAparencia] = useState<AssistenciaEstado<string>>(criarAssistenciaInicial);
   const [iaHistoria, setIaHistoria] = useState<AssistenciaEstado<string>>(criarAssistenciaInicial);
   const [iaClasse, setIaClasse] = useState<AssistenciaEstado<ClassePersonalizada>>(criarAssistenciaInicial);
@@ -382,7 +384,7 @@ export function CharacterCreation({
 
   function errosDoPasso(passoId: PassoId): ErroValidacaoCriacao[] {
     if (passoId === 'classe' && modoPersonalizada && !rascunho.classePersonalizada) {
-      return [{ campo: 'classe', mensagem: 'Descreva sua classe e clique em “Gerar classe” para continuar.' }];
+      return [{ campo: 'classe', mensagem: 'Descreva sua classe e clique em “Criar classe” para continuar.' }];
     }
     const todos = validarRascunho(rascunho, classes);
     if (passoId === 'revisao') {
@@ -594,6 +596,7 @@ export function CharacterCreation({
     }
     const proposta = iaClasse.proposta;
     limparAssistenciaClasse();
+    setClasseGeradaLocalmente(false);
     aplicarClassePersonalizada(proposta);
   }
 
@@ -642,6 +645,7 @@ export function CharacterCreation({
 
   function selecionarClasseBase(classeId: string) {
     setModoPersonalizada(false);
+    setClasseGeradaLocalmente(false);
     setAjusteManualAtributos(false);
     limparAssistenciaClasse();
     setRascunho((atual) => ({
@@ -658,6 +662,7 @@ export function CharacterCreation({
       return;
     }
     setModoPersonalizada(true);
+    setClasseGeradaLocalmente(false);
     setAjusteManualAtributos(false);
     limparAssistenciaClasse();
     setRascunho((atual) => ({
@@ -680,7 +685,16 @@ export function CharacterCreation({
     const gerada = gerarClassePersonalizada(textoClassePersonalizada, classes, variacao);
     setVariacaoClassePersonalizada(variacao);
     limparAssistenciaClasse();
+    setClasseGeradaLocalmente(true);
     aplicarClassePersonalizada(gerada);
+  }
+
+  function criarClasse() {
+    if (iaDisponivel) {
+      void interpretarClasseIA();
+      return;
+    }
+    gerarClasse(false);
   }
 
   function alternarPericia(periciaId: SkillId) {
@@ -1361,25 +1375,13 @@ export function CharacterCreation({
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
-                            onClick={() => gerarClasse(false)}
+                            onClick={criarClasse}
+                            disabled={iaClasse.carregando}
+                            aria-busy={iaClasse.carregando ? true : undefined}
                           >
                             <IconSparkles aria-hidden="true" />
-                            Gerar classe
+                            {iaClasse.carregando ? 'Criando classe…' : 'Criar classe'}
                           </button>
-                          {iaDisponivel && (
-                            <button
-                              type="button"
-                              className="btn btn-secondary btn-sm"
-                              onClick={() => void interpretarClasseIA()}
-                              disabled={iaClasse.carregando}
-                              aria-busy={iaClasse.carregando ? true : undefined}
-                            >
-                              <IconSparkles aria-hidden="true" />
-                              {iaClasse.carregando
-                                ? 'Interpretando classe…'
-                                : 'Interpretar classe com IA'}
-                            </button>
-                          )}
                         </div>
                         {iaDisponivel ? (
                           <p className="creation-ai-note">
@@ -1396,7 +1398,18 @@ export function CharacterCreation({
                         )}
                       </div>
 
-                      {iaClasse.erro && <AIErro erro={iaClasse.erro} />}
+                      {iaClasse.erro && (
+                        <div className="custom-class-fallback">
+                          <AIErro erro={iaClasse.erro} />
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={() => gerarClasse(false)}
+                          >
+                            Gerar classe sem IA
+                          </button>
+                        </div>
+                      )}
 
                       {propostaClasseIA && (
                         <section
@@ -1464,13 +1477,15 @@ export function CharacterCreation({
                                 Base mecânica: {classeSelecionada.nome} (draft)
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() => gerarClasse(true)}
-                            >
-                              Gerar de novo
-                            </button>
+                            {classeGeradaLocalmente && (
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                onClick={() => gerarClasse(true)}
+                              >
+                                Gerar de novo
+                              </button>
+                            )}
                           </div>
                           <p className="custom-class-desc">{classePersonalizada.descricao}</p>
                           <dl className="custom-class-traits">

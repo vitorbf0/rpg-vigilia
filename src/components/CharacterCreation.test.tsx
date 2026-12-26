@@ -425,11 +425,12 @@ describe('CharacterCreation — wizard em 6 passos', () => {
 
     const texto = screen.getByLabelText('Descreva sua classe');
     expect(texto).toHaveAttribute('maxlength', '200');
-    await user.click(screen.getByRole('button', { name: 'Gerar classe' }));
+    expect(screen.getAllByRole('button', { name: /classe/i }).filter((botao) => botao.closest('.custom-class-actions'))).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Criar classe' }));
     expect(screen.getByRole('alert')).toHaveTextContent('Descreva a classe personalizada em 3 a 200 caracteres.');
 
     await user.type(texto, 'Uma ladina que vive nas sombras, usa arco e segue rastros');
-    await user.click(screen.getByRole('button', { name: 'Gerar classe' }));
+    await user.click(screen.getByRole('button', { name: 'Criar classe' }));
 
     const gerada = screen.getByRole('region', { name: 'Classe personalizada gerada' });
     expect(within(gerada).getByText('Olho da Trilha')).toBeInTheDocument();
@@ -665,7 +666,12 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     await irAtePasso5(user, 'Bruna');
     await user.click(screen.getByRole('button', { name: 'Crie a sua' }));
     await user.type(screen.getByLabelText('Descreva sua classe'), 'arqueiro com poderes mágicos');
-    await user.click(screen.getByRole('button', { name: 'Interpretar classe com IA' }));
+    const acoes = document.querySelector('.custom-class-actions') as HTMLElement;
+    expect(within(acoes).getAllByRole('button')).toHaveLength(1);
+    expect(within(acoes).getByRole('button', { name: 'Criar classe' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Interpretar classe com IA' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gerar classe' })).not.toBeInTheDocument();
+    await user.click(within(acoes).getByRole('button', { name: 'Criar classe' }));
 
     const proposta = await screen.findByRole('region', { name: 'Proposta de classe da IA' });
     expect(within(proposta).getByText('Arqueiro Arcano')).toBeInTheDocument();
@@ -690,6 +696,18 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     expect(within(gerada).getByText('Arco élfico')).toBeInTheDocument();
     expect(within(gerada).getByText('Flecha de luz')).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Proposta de classe da IA' })).not.toBeInTheDocument();
+    expect(within(gerada).queryByRole('button', { name: 'Gerar de novo' })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByRole('button', { name: 'Criar classe' }));
+    await screen.findByRole('region', { name: 'Proposta de classe da IA' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await user.click(
+      within(await screen.findByRole('region', { name: 'Proposta de classe da IA' })).getByRole('button', {
+        name: 'Descartar',
+      }),
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
 
     await user.click(screen.getByRole('checkbox', { name: /Acrobacia/ }));
     await user.click(screen.getByRole('checkbox', { name: /Atletismo/ }));
@@ -709,6 +727,43 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     expect(ficha.pvMaximo).toBe(21);
     expect(ficha.defesa).toBe(13);
     expect(characterSheetSchema.safeParse(ficha).success).toBe(true);
+  });
+
+  it('valida o texto antes de chamar a IA e oferece gerar a classe sem IA quando a chamada falha', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubCreationFetch(() =>
+      geminiErrorResponse({ error: { message: 'API key not valid' } }, 400),
+    );
+    renderCreation({ aiConfig: GEMINI_CONFIG });
+
+    await irAtePasso5(user, 'Bruna');
+    await user.click(screen.getByRole('button', { name: 'Crie a sua' }));
+    await user.click(screen.getByRole('button', { name: 'Criar classe' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Descreva a classe personalizada em 3 a 200 caracteres.');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await user.type(
+      screen.getByLabelText('Descreva sua classe'),
+      'Uma ladina que vive nas sombras, usa arco e segue rastros',
+    );
+    await user.click(screen.getByRole('button', { name: 'Criar classe' }));
+
+    const alerta = await screen.findByRole('alert');
+    expect(alerta).toHaveTextContent('A chave foi recusada pelo Google Gemini.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('region', { name: 'Classe personalizada gerada' })).not.toBeInTheDocument();
+
+    const semIA = screen.getByRole('button', { name: 'Gerar classe sem IA' });
+    await user.click(semIA);
+    const gerada = screen.getByRole('region', { name: 'Classe personalizada gerada' });
+    expect(within(gerada).getByText('Olho da Trilha')).toBeInTheDocument();
+    expect(within(gerada).getByRole('button', { name: 'Gerar de novo' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Gerar classe sem IA' })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await user.click(within(gerada).getByRole('button', { name: 'Gerar de novo' }));
+    expect(within(gerada).getByText('Sombra do Cais')).toBeInTheDocument();
   });
 
   it('explica a indisponibilidade da IA sem chave ou offline e mantém as sugestões locais', async () => {

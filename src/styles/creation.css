@@ -974,6 +974,17 @@
   animation: fade-in 0.22s ease both;
 }
 
+.custom-class-fallback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.custom-class-fallback .creation-ai-error {
+  flex: 1 1 240px;
+}
+
 .custom-class-actions {
   display: flex;
   flex-wrap: wrap;
