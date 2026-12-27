@@ -7,13 +7,17 @@ export type EtapaCarregamento =
   | 'leitura'
   | 'aguardando-rolagem'
   | 'revelando-rolagem'
-  | 'desfecho';
+  | 'desfecho'
+  | 'aguardando-leitura'
+  | 'aguardando-desfecho';
 
 const ROTULOS_CARREGAMENTO: Record<EtapaCarregamento, string> = {
   leitura: 'O Mestre está lendo a cena',
   'aguardando-rolagem': 'Aguardando sua rolagem',
   'revelando-rolagem': 'Resolvendo o teste',
   desfecho: 'O Mestre está narrando o desfecho',
+  'aguardando-leitura': 'Leitura em pausa',
+  'aguardando-desfecho': 'Desfecho em pausa',
 };
 
 const DICAS_CARREGAMENTO: Record<EtapaCarregamento, string> = {
@@ -21,6 +25,9 @@ const DICAS_CARREGAMENTO: Record<EtapaCarregamento, string> = {
   'aguardando-rolagem': 'Role o D20 para continuar.',
   'revelando-rolagem': 'O Ruleset está resolvendo o teste; aguarde o resultado.',
   desfecho: 'A rolagem já foi feita; aguarde o desfecho para enviar outra ação.',
+  'aguardando-leitura': 'Use “Continuar leitura” para retomar de onde parou.',
+  'aguardando-desfecho':
+    'Use “Tentar novamente” no cartão para narrar o desfecho sem rolar de novo.',
 };
 
 interface ComposerDockProps {

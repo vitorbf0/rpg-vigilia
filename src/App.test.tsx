@@ -7,6 +7,15 @@ import App from './App';
 import { AI_STORAGE_KEYS } from './ai/keyStore';
 import type { AIConfig } from './ai/types';
 import { PREFS_STORAGE_KEY } from './app/prefs';
+import {
+  saveV1Fixture,
+  turnoCompletoSemTesteFixture,
+  turnoPendenteDesfechoFixture,
+  turnoPendenteLeituraFixture,
+  turnoPendenteRolagemFixture,
+} from './game/__fixtures__/saveFixture';
+import { SAVE_STORAGE_KEY } from './game/saveStore';
+import { campaignSaveSchema, type CampaignSave } from './game/schema';
 
 const GEMINI_CONFIG: AIConfig = {
   provider: 'gemini',
@@ -908,10 +917,10 @@ describe('App — turno completo (Fase 1B)', () => {
       screen.getByRole('button', { name: /Digo que não saio daqui sem uma resposta/ }),
     ).toBeInTheDocument();
 
-    // A preferência é local e não sensível; recarregar o app mantém o selo.
+    // A preferência é local e não sensível; recarregar o app retoma a campanha salva com o selo.
     cleanup();
     render(<App />);
-    await createViajante(user);
+    expect(screen.getByRole('heading', { name: 'A Taberna do Corvo Torto' })).toBeInTheDocument();
     expect(document.querySelector('.mode-badge')).toHaveTextContent('Modo econômico');
   });
 
@@ -1009,5 +1018,242 @@ describe('App — turno completo (Fase 1B)', () => {
     const saber = Array.from(document.querySelectorAll<HTMLElement>('.master-prose .entity--saber'));
     expect(saber.map((elemento) => elemento.textContent)).toEqual(['o sino da mina']);
     expect(screen.getByText('Legenda de destaques')).toBeInTheDocument();
+  });
+});
+
+function salvarFixture(overrides: Partial<CampaignSave> = {}): CampaignSave {
+  return campaignSaveSchema.parse({ ...saveV1Fixture, ...overrides });
+}
+
+function saveGravado(): CampaignSave {
+  const bruto = window.localStorage.getItem(SAVE_STORAGE_KEY);
+  if (!bruto) {
+    throw new Error('Nenhum save gravado em localStorage.');
+  }
+  return campaignSaveSchema.parse(JSON.parse(bruto));
+}
+
+describe('App — persistência e retomada (Fase 1C)', () => {
+  it('salva a campanha ao criar o personagem e após cada turno, sem incluir a chave de IA', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    fixarDados(2);
+    stubGemini(() => geminiHttpResponse(VALID_DECISION_NO_TEST));
+
+    render(<App />);
+    await createViajante(user);
+
+    const aposCriacao = saveGravado();
+    expect(aposCriacao.schemaVersion).toBe(1);
+    expect(aposCriacao.estado.personagem.nome).toBe('Viajante');
+    expect(aposCriacao.transcricao).toEqual([]);
+    expect(aposCriacao.resumo).toBeNull();
+    expect(window.localStorage.getItem(SAVE_STORAGE_KEY)).not.toContain(GEMINI_CONFIG.apiKey);
+    expect(window.localStorage.getItem(SAVE_STORAGE_KEY)).not.toContain(
+      AI_STORAGE_KEYS.session,
+    );
+    expect(screen.getByText(/^Salvo às \d{2}:\d{2}$/)).toBeInTheDocument();
+
+    await enviarAcao(user, 'Deixo uma moeda de prata no balcão.');
+    await aguardarProsa(/Você deixa a moeda de prata no balcão/);
+
+    await waitFor(() => {
+      const salvo = saveGravado();
+      expect(salvo.transcricao).toHaveLength(1);
+      expect(salvo.transcricao[0]?.phase).toBe('completa');
+      expect(salvo.transcricao[0]?.decision?.narracao).toContain('Você deixa a moeda de prata');
+    });
+    expect(window.localStorage.getItem(SAVE_STORAGE_KEY)).not.toContain(GEMINI_CONFIG.apiKey);
+    expect(screen.getByText(/^Salvo às \d{2}:\d{2}$/)).toBeInTheDocument();
+  });
+
+  it('retoma ao montar a campanha salva, sem chamar a IA automaticamente', async () => {
+    const fetchMock = stubFetch(async () => {
+      throw new Error('fetch não deveria ser chamado neste teste');
+    });
+    seedSession();
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(salvarFixture()));
+
+    render(<App />);
+
+    expect(screen.getByRole('heading', { name: 'A Taberna do Corvo Torto' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }),
+    ).not.toBeInTheDocument();
+    expect(prosaContem(/Você deixa a moeda de prata no balcão/)).toBe(true);
+    expect(prosaContem(/Odila solta o ar devagar/)).toBe(true);
+    const sheet = screen.getByRole('complementary', { name: 'Ficha e relações' });
+    expect(within(sheet).getByRole('heading', { name: 'Viajante' })).toBeInTheDocument();
+    expect(screen.getByText(/^Salvo às \d{2}:\d{2}$/)).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('retoma turno pendente de desfecho com “Tentar novamente” reusando a rolagem sem rerolar', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(2);
+    const resposta = deferred<Response>();
+    const fetchMock = stubGemini(() => resposta.promise);
+    window.localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify(
+        salvarFixture({
+          transcricao: [turnoCompletoSemTesteFixture, turnoPendenteDesfechoFixture],
+        }),
+      ),
+    );
+
+    render(<App />);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(rolagem).not.toHaveBeenCalled();
+    const cartao = cartoesDeRolagem()[0] as HTMLElement;
+    expect(within(cartao).getByText('d20 3')).toBeInTheDocument();
+    expect(within(cartao).getByText(/total 2 — Falha\./)).toBeInTheDocument();
+    expect(screen.getByText('Desfecho em pausa')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Tentar novamente' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(etapaDoPedido(fetchMock.mock.calls[0]?.[1])).toBe('desfecho');
+    expect(promptDe(fetchMock.mock.calls[0]?.[1])).toContain('d20 3');
+    const cartaoDurante = cartoesDeRolagem()[0] as HTMLElement;
+    expect(within(cartaoDurante).queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+    expect(within(cartaoDurante).getByText('O Mestre está narrando o desfecho…')).toBeInTheDocument();
+
+    await act(async () => {
+      resposta.resolve(geminiHttpResponse(VALID_OUTCOME));
+    });
+    await aguardarProsa(/Odila solta o ar devagar/);
+    expect(rolagem).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Tentar novamente' })).not.toBeInTheDocument();
+    await waitFor(() => {
+      const salvo = saveGravado();
+      expect(salvo.transcricao[1]?.phase).toBe('completa');
+      expect(salvo.transcricao[1]?.resolution?.dado).toBe(3);
+    });
+  });
+
+  it('retoma turno pendente de rolagem, rola localmente ao clicar e só chama a IA no desfecho', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const rolagem = fixarDados(2);
+    const fetchMock = stubGemini(() => geminiHttpResponse(VALID_OUTCOME));
+    window.localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify(salvarFixture({ transcricao: [turnoPendenteRolagemFixture] })),
+    );
+
+    render(<App />);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(rolagem).not.toHaveBeenCalled();
+    expect(screen.getByText('Aguardando sua rolagem')).toBeInTheDocument();
+
+    await rolarDado(user);
+
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await pularRevelacao(user);
+    await aguardarProsa(/Odila solta o ar devagar/);
+
+    expect(rolagem).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(etapaDoPedido(fetchMock.mock.calls[0]?.[1])).toBe('desfecho');
+    const salvo = saveGravado();
+    expect(salvo.transcricao[0]?.phase).toBe('completa');
+    expect(salvo.transcricao[0]?.resolution?.dado).toBe(3);
+  });
+
+  it('retoma turno pendente de leitura com “Continuar leitura” e só chama a IA quando o jogador continua', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    fixarDados(2);
+    const fetchMock = stubGemini(() => geminiHttpResponse(VALID_DECISION_NO_TEST));
+    window.localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify(salvarFixture({ transcricao: [turnoPendenteLeituraFixture] })),
+    );
+
+    render(<App />);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(prosaContem(/Você deixa a moeda de prata no balcão/)).toBe(false);
+    expect(screen.getByText('Leitura em pausa')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Continuar leitura' }));
+
+    await aguardarProsa(/Você deixa a moeda de prata no balcão/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(etapaDoPedido(fetchMock.mock.calls[0]?.[1])).toBe('leitura');
+    expect(promptDe(fetchMock.mock.calls[0]?.[1])).toContain('Olho para a porta antes de responder.');
+    expect(screen.queryByRole('button', { name: 'Continuar leitura' })).not.toBeInTheDocument();
+    const salvo = saveGravado();
+    expect(salvo.transcricao[0]?.phase).toBe('completa');
+    expect(salvo.transcricao[0]?.decision?.narracao).toContain('Você deixa a moeda de prata');
+  });
+
+  it('compacta a crônica acima de 40 turnos, avisa e mantém apenas os 20 mais recentes no save', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    fixarDados(2);
+    stubGemini(() => geminiHttpResponse(VALID_DECISION_NO_TEST));
+    const transcricao = Array.from({ length: 40 }, (_, index) => ({
+      ...turnoCompletoSemTesteFixture,
+      id: `turno-antigo-${index + 1}`,
+      action: `Ação antiga ${index + 1}.`,
+    }));
+    window.localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify(salvarFixture({ transcricao })),
+    );
+
+    render(<App />);
+    expect(turnos()).toHaveLength(40);
+
+    await enviarAcao(user, 'Deixo uma moeda de prata no balcão.');
+    expect(
+      await screen.findByRole('button', { name: /Observo a reação dos outros clientes/ }),
+    ).toBeInTheDocument();
+
+    expect(
+      await screen.findByText(/21 turnos antigos foram compactados em um resumo/),
+    ).toBeInTheDocument();
+    expect(turnos()).toHaveLength(20);
+    const salvo = saveGravado();
+    expect(salvo.transcricao).toHaveLength(20);
+    expect(salvo.resumo?.turnosCompactados).toBe(21);
+    expect(salvo.resumo?.texto).toContain('Turno 1: Ação antiga 1.');
+    expect(salvo.resumo?.texto).toContain('Turno 21: Ação antiga 21.');
+    expect(screen.getByText(/^Salvo às \d{2}:\d{2}$/)).toBeInTheDocument();
+  });
+
+  it('avisa quando o armazenamento recusa o save sem quebrar a mesa', async () => {
+    const user = userEvent.setup();
+    const original = Storage.prototype.setItem;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+      value: string,
+    ) {
+      if (key === SAVE_STORAGE_KEY) {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      }
+      return original.call(this, key, value);
+    });
+    stubFetch(async () => {
+      throw new Error('fetch não deveria ser chamado neste teste');
+    });
+
+    render(<App />);
+    await createViajante(user);
+
+    expect(screen.getByRole('heading', { name: 'A Taberna do Corvo Torto' })).toBeInTheDocument();
+    expect(screen.getByText('Não foi possível salvar')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'O armazenamento local está cheio. Exporte a campanha e libere espaço para continuar salvando.',
+    );
   });
 });

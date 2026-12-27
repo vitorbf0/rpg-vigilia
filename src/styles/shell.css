@@ -1308,3 +1308,87 @@
     padding: 0 8px;
   }
 }
+
+/* Indicador de autosave na topbar e aviso de falha de armazenamento */
+.save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: rgba(16, 24, 39, 0.55);
+  color: var(--mist-300);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.save-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #7bb37a;
+  box-shadow: 0 0 8px rgba(123, 179, 122, 0.5);
+}
+
+.save-status.is-saving .save-status-dot {
+  background: var(--brass-200);
+  box-shadow: 0 0 8px rgba(209, 169, 97, 0.5);
+}
+
+.save-status.is-error {
+  border-color: rgba(223, 124, 100, 0.35);
+  color: var(--ember-300);
+}
+
+.save-status.is-error .save-status-dot {
+  background: var(--ember-300);
+  box-shadow: 0 0 8px rgba(223, 124, 100, 0.5);
+}
+
+.save-error-banner {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid rgba(223, 124, 100, 0.22);
+  background: rgba(223, 124, 100, 0.12);
+  color: var(--ember-300);
+  font-size: 13.5px;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.save-error-banner svg {
+  flex-shrink: 0;
+  font-size: 17px;
+}
+
+@media (max-width: 700px) {
+  .save-status {
+    height: 32px;
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+}
+
+@media (max-width: 520px) {
+  .save-status-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .save-status {
+    width: 32px;
+    justify-content: center;
+    padding: 0;
+  }
+}

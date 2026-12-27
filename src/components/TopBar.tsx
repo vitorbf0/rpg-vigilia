@@ -3,6 +3,12 @@ import type { LoadedAISettings } from '../ai/keyStore';
 import { BrandMark } from './BrandMark';
 import { IconBook, IconInstall, IconSliders, IconSparkles, IconUser } from './Icons';
 
+export type SaveIndicatorState =
+  | { status: 'idle' }
+  | { status: 'saving' }
+  | { status: 'saved'; salvoEm: string }
+  | { status: 'error'; mensagem: string };
+
 interface TopBarProps {
   settings: LoadedAISettings | null;
   mobilePanel: 'adventure' | 'sheet' | null;
@@ -12,6 +18,28 @@ interface TopBarProps {
   canInstall: boolean;
   onInstall: () => void;
   showPanels: boolean;
+  saveIndicator?: SaveIndicatorState;
+}
+
+export function formatarHoraSave(iso: string): string {
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) {
+    return '--:--';
+  }
+  return data.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function saveIndicatorLabel(indicator: SaveIndicatorState): string | null {
+  switch (indicator.status) {
+    case 'idle':
+      return null;
+    case 'saving':
+      return 'Salvando…';
+    case 'saved':
+      return `Salvo às ${formatarHoraSave(indicator.salvoEm)}`;
+    case 'error':
+      return 'Não foi possível salvar';
+  }
 }
 
 export function TopBar({
@@ -23,8 +51,10 @@ export function TopBar({
   canInstall,
   onInstall,
   showPanels,
+  saveIndicator = { status: 'idle' },
 }: TopBarProps) {
   const provider = settings ? getProviderInfo(settings.config.provider) : null;
+  const saveLabel = saveIndicatorLabel(saveIndicator);
 
   return (
     <header className="topbar">
@@ -50,6 +80,18 @@ export function TopBar({
       </div>
 
       <div className="topbar-right">
+        {showPanels && saveLabel && (
+          <div
+            className={`save-status is-${saveIndicator.status}`}
+            role="status"
+            aria-live="polite"
+            title={saveIndicator.status === 'error' ? saveIndicator.mensagem : undefined}
+          >
+            <span className="save-status-dot" aria-hidden="true" />
+            <span className="save-status-text">{saveLabel}</span>
+          </div>
+        )}
+
         {canInstall && (
           <button type="button" className="topbar-install" onClick={onInstall} aria-label="Instalar Vigília como aplicativo">
             <IconInstall />

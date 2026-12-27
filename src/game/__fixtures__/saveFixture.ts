@@ -1,5 +1,6 @@
-import { placeholderWorldBundle } from '../../content/placeholderWorld';
+﻿import { placeholderWorldBundle } from '../../content/placeholderWorld';
 import { worldBundleSchema } from '../../content/schema';
+import type { ChronicleTurn } from '../schema';
 import { fichaViajantePlaceholder } from './characterFixture';
 
 /**
@@ -45,7 +46,7 @@ export const decisaoSemTesteFixture = {
     { rotulo: 'Sem teste', acao: 'Pergunto o preço da passagem para o porto.' },
     { rotulo: 'Persuasão', acao: 'Digo que a moeda é dela se ela responder uma pergunta.' },
   ],
-};
+} satisfies NonNullable<ChronicleTurn['decision']>;
 
 export const decisaoComTesteFixture = {
   narracao:
@@ -56,7 +57,7 @@ export const decisaoComTesteFixture = {
     { rotulo: 'Sem teste', acao: 'Deixo uma moeda de prata no balcão.' },
     { rotulo: 'Intimidação', acao: 'Digo que não saio daqui sem uma resposta.' },
   ],
-};
+} satisfies NonNullable<ChronicleTurn['decision']>;
 
 export const desfechoFixture = {
   narracao:
@@ -66,7 +67,7 @@ export const desfechoFixture = {
     { rotulo: 'Sem teste', acao: 'Agradeço e guardo o nome que ela não disse.' },
     { rotulo: 'Intimidação', acao: 'Insisto para ouvir o nome de quem paga.' },
   ],
-};
+} satisfies NonNullable<ChronicleTurn['outcome']>;
 
 export const resolucaoPersuasaoFixture = {
   pericia: 'persuasao',
@@ -86,7 +87,7 @@ export const resolucaoPersuasaoFixture = {
   resumoMecanico:
     'Teste de Persuasão (dificuldade média, CD 13): d20 3 −1 (modificador) = total 2 — Falha.',
   efeitosAplicados: [],
-};
+} satisfies NonNullable<ChronicleTurn['resolution']>;
 
 export const metaLeituraFixture = {
   provider: 'gemini',
@@ -96,14 +97,14 @@ export const metaLeituraFixture = {
   repaired: false,
   logicalCalls: 1,
   leitura: { latencyMs: 1400, repaired: false, logicalCalls: 1 },
-};
+} satisfies NonNullable<ChronicleTurn['meta']>;
 
 export const metaComDesfechoFixture = {
   ...metaLeituraFixture,
   latencyMs: 2600,
   logicalCalls: 2,
   desfecho: { latencyMs: 1200, repaired: false, logicalCalls: 1 },
-};
+} satisfies NonNullable<ChronicleTurn['meta']>;
 
 export const turnoCompletoSemTesteFixture = {
   id: 'turno-completo-sem-teste',
@@ -114,7 +115,7 @@ export const turnoCompletoSemTesteFixture = {
   phase: 'completa',
   decision: decisaoSemTesteFixture,
   meta: metaLeituraFixture,
-};
+} satisfies ChronicleTurn;
 
 export const turnoCompletoComTesteFixture = {
   id: 'turno-completo-com-teste',
@@ -127,7 +128,7 @@ export const turnoCompletoComTesteFixture = {
   resolution: resolucaoPersuasaoFixture,
   outcome: desfechoFixture,
   meta: metaComDesfechoFixture,
-};
+} satisfies ChronicleTurn;
 
 export const turnoPendenteLeituraFixture = {
   id: 'turno-pendente-leitura',
@@ -136,7 +137,7 @@ export const turnoPendenteLeituraFixture = {
   createdAt: '2026-12-26T21:03:00.000Z',
   mode: 'normal',
   phase: 'pendente-leitura',
-};
+} satisfies ChronicleTurn;
 
 export const turnoPendenteRolagemFixture = {
   id: 'turno-pendente-rolagem',
@@ -147,7 +148,7 @@ export const turnoPendenteRolagemFixture = {
   phase: 'pendente-rolagem',
   decision: decisaoComTesteFixture,
   meta: metaLeituraFixture,
-};
+} satisfies ChronicleTurn;
 
 export const turnoPendenteDesfechoFixture = {
   id: 'turno-pendente-desfecho',
@@ -159,7 +160,7 @@ export const turnoPendenteDesfechoFixture = {
   decision: decisaoComTesteFixture,
   resolution: resolucaoPersuasaoFixture,
   meta: metaLeituraFixture,
-};
+} satisfies ChronicleTurn;
 
 export const turnoEconomicoComTesteFixture = {
   id: 'turno-economico-com-teste',
@@ -171,7 +172,7 @@ export const turnoEconomicoComTesteFixture = {
   decision: decisaoComTesteFixture,
   resolution: resolucaoPersuasaoFixture,
   meta: metaLeituraFixture,
-};
+} satisfies ChronicleTurn;
 
 export const turnoErroLeituraFixture = {
   id: 'turno-erro-leitura',
@@ -186,7 +187,7 @@ export const turnoErroLeituraFixture = {
     message: 'Não foi possível alcançar o provedor.',
     hint: 'Verifique sua conexão e tente novamente.',
   },
-};
+} satisfies ChronicleTurn;
 
 export const turnoErroDesfechoFixture = {
   id: 'turno-erro-desfecho',
@@ -205,7 +206,7 @@ export const turnoErroDesfechoFixture = {
     hint: 'Aguarde alguns minutos ou tente novamente.',
     detail: 'RESOURCE_EXHAUSTED',
   },
-};
+} satisfies ChronicleTurn;
 
 export const resumoV1Fixture = {
   texto: 'Turnos 1–25: Odila revelou que a Casa do Dízimo compra o silêncio dos mineiros.',

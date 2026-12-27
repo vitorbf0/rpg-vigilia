@@ -11,28 +11,40 @@ import {
   modoDePreferencia,
   resolverRolagem,
   type DependenciasTurno,
+  type Narrador,
 } from './app/turn';
 import type { ChronicleTurn, PendingAction } from './app/types';
 import { AdventureRail } from './components/AdventureRail';
 import { CharacterCreation } from './components/CharacterCreation';
 import { Chronicle } from './components/Chronicle';
 import { ComposerDock, type EtapaCarregamento } from './components/ComposerDock';
-import { IconWifiOff } from './components/Icons';
+import { IconAlert, IconWifiOff } from './components/Icons';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SheetPanel } from './components/SheetPanel';
-import { TopBar } from './components/TopBar';
-import { placeholderAdventure, placeholderWorld, placeholderWorldBundle } from './content/placeholderWorld';
+import { TopBar, type SaveIndicatorState } from './components/TopBar';
+import { placeholderAdventure, placeholderWorldBundle } from './content/placeholderWorld';
 import { prepararAdjudicacao } from './game/adjudicacao';
-import { criarEstadoInicial } from './game/campaign';
 import type { CharacterSheet } from './game/character';
 import { criarLexicoDestaque } from './game/destaqueNarrativo';
 import { d20Medio } from './game/rules/d20Medio';
 import type { CheckRequest } from './game/rules/types';
-import type { CampaignState } from './game/schema';
+import { carregarSave, compactarTurnos, gravarSave } from './game/saveStore';
+import type { CampaignSave, CampaignState } from './game/schema';
+import {
+  atualizarCampanha,
+  bundleDaCampanha,
+  criarNovaCampanha,
+  rulesetDaCampanha,
+} from './game/session';
 import { useInstallPrompt } from './hooks/useInstallPrompt';
 import { useMediaQuery } from './hooks/useMediaQuery';
 
 type MobilePanel = 'adventure' | 'sheet' | null;
+
+interface EtapaEmExecucao {
+  turnId: string;
+  etapa: 'leitura' | 'desfecho';
+}
 
 function createTurnId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -45,6 +57,17 @@ function createTurnId(): string {
   return `turn-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function createCampaignId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    try {
+      return `partida-${crypto.randomUUID()}`;
+    } catch {
+      // Contextos não seguros podem não expor randomUUID; usa o fallback abaixo.
+    }
+  }
+  return `partida-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 function turnoEmAndamento(turns: readonly ChronicleTurn[]): boolean {
   return turns.some(
     (turn) =>
@@ -54,58 +77,103 @@ function turnoEmAndamento(turns: readonly ChronicleTurn[]): boolean {
   );
 }
 
-/** Dependências de produção: narrador do provedor configurado + Ruleset real. */
-function criarDependencias(config: AIConfig): DependenciasTurno {
+const NARRADOR_INDISPONIVEL: Narrador = {
+  decidir: () => Promise.reject(new Error('O Mestre de IA não está configurado.')),
+  desfechar: () => Promise.reject(new Error('O Mestre de IA não está configurado.')),
+};
+
+/**
+ * Dependências de produção: narrador do provedor configurado + Ruleset e
+ * conteúdo do snapshot gravado na campanha (fonte de verdade na retomada).
+ */
+function criarDependencias(
+  config: AIConfig | null,
+  save: CampaignSave | null,
+): DependenciasTurno {
   return {
-    narrador: criarNarradorIA(config),
-    ruleset: d20Medio,
-    bundle: placeholderWorldBundle,
+    narrador: config ? criarNarradorIA(config) : NARRADOR_INDISPONIVEL,
+    ruleset: save ? rulesetDaCampanha(save) : d20Medio,
+    bundle: save ? bundleDaCampanha(save) : placeholderWorldBundle,
   };
 }
 
 export default function App() {
   const [settings, setSettings] = useState<LoadedAISettings | null>(() => loadAISettings());
   const [prefs, setPrefs] = useState<Preferencias>(() => carregarPreferencias());
-  const [campaign, setCampaign] = useState<CampaignState | null>(null);
+  const [initialLoad] = useState(() => carregarSave());
+  const [campaign, setCampaign] = useState<CampaignSave | null>(() =>
+    initialLoad.status === 'ok' ? initialLoad.save : null,
+  );
+  const [saveIndicator, setSaveIndicator] = useState<SaveIndicatorState>(() =>
+    initialLoad.status === 'ok'
+      ? { status: 'saved', salvoEm: initialLoad.save.atualizadaEm }
+      : { status: 'idle' },
+  );
+  const [compactionNotice, setCompactionNotice] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null);
-  const [turns, setTurns] = useState<ChronicleTurn[]>([]);
   const [rollingTurnId, setRollingTurnId] = useState<string | null>(null);
+  const [runningStage, setRunningStage] = useState<EtapaEmExecucao | null>(null);
   const [draft, setDraft] = useState('');
   const [live, setLive] = useState<{ seq: number; text: string }>({ seq: 0, text: '' });
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   );
 
-  const turnsRef = useRef<ChronicleTurn[]>([]);
   const rollingTurnRef = useRef<string | null>(null);
-  const campaignRef = useRef<CampaignState | null>(null);
+  const runningStageRef = useRef<EtapaEmExecucao | null>(null);
+  const campaignRef = useRef<CampaignSave | null>(campaign);
   const feedRef = useRef<HTMLDivElement>(null);
   const isCompact = useMediaQuery('(max-width: 1180px)');
   const { canInstall, install } = useInstallPrompt();
 
   const prepararTeste = useCallback((pedido: CheckRequest) => {
-    const estado = campaignRef.current;
-    if (!estado) {
+    const save = campaignRef.current;
+    if (!save) {
       throw new Error('Não há campanha para preparar o teste.');
     }
-    return prepararAdjudicacao(d20Medio, pedido, estado);
+    return prepararAdjudicacao(rulesetDaCampanha(save), pedido, save.estado);
   }, []);
-
-  const updateTurns = (updater: (current: ChronicleTurn[]) => ChronicleTurn[]) => {
-    const next = updater(turnsRef.current);
-    turnsRef.current = next;
-    setTurns(next);
-  };
-
-  const applyCampaign = (next: CampaignState | null) => {
-    campaignRef.current = next;
-    setCampaign(next);
-  };
 
   const announce = (text: string) => {
     setLive((previous) => ({ seq: previous.seq + 1, text }));
+  };
+
+  const currentTurns = useCallback((): ChronicleTurn[] => campaignRef.current?.transcricao ?? [], []);
+
+  const marcarEtapa = (stage: EtapaEmExecucao | null) => {
+    runningStageRef.current = stage;
+    setRunningStage(stage);
+  };
+
+  /**
+   * Ponto único de atualização estável da campanha: grava estado + transcrição
+   * juntos (nunca parciais), compacta se necessário e faz o autosave síncrono.
+   */
+  const commitCampaign = (estado: CampaignState, transcricao: ChronicleTurn[]) => {
+    const base = campaignRef.current;
+    if (!base) {
+      return;
+    }
+    const agora = new Date().toISOString();
+    let atualizada = atualizarCampanha(base, { estado, transcricao }, agora);
+    const compactacao = compactarTurnos(atualizada);
+    if (compactacao.compactou) {
+      atualizada = compactacao.save;
+      if (compactacao.aviso) {
+        setCompactionNotice(compactacao.aviso);
+      }
+    }
+    campaignRef.current = atualizada;
+    setCampaign(atualizada);
+
+    const resultado = gravarSave(atualizada);
+    if (resultado.status === 'ok') {
+      setSaveIndicator({ status: 'saved', salvoEm: resultado.salvoEm });
+    } else {
+      setSaveIndicator({ status: 'error', mensagem: resultado.mensagem });
+    }
   };
 
   const openSettings = useCallback(() => {
@@ -146,8 +214,9 @@ export default function App() {
     }
   }, [isCompact]);
 
+  const turnsQtd = campaign?.transcricao.length ?? 0;
   useEffect(() => {
-    if (turns.length === 0) {
+    if (turnsQtd === 0) {
       return;
     }
     const feed = feedRef.current;
@@ -157,10 +226,12 @@ export default function App() {
     const reduceMotion =
       typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     feed.scrollTo({ top: feed.scrollHeight, behavior: reduceMotion ? 'auto' : 'smooth' });
-  }, [turns]);
+  }, [turnsQtd]);
 
-  const fluxoAtivo = () =>
-    rollingTurnRef.current !== null || turnoEmAndamento(turnsRef.current);
+  const emExecucao = () =>
+    rollingTurnRef.current !== null || runningStageRef.current !== null;
+
+  const fluxoAtivo = () => emExecucao() || turnoEmAndamento(currentTurns());
 
   async function narrarDesfecho(
     deps: DependenciasTurno,
@@ -168,16 +239,23 @@ export default function App() {
     estado: CampaignState,
     turnsAnteriores: ChronicleTurn[],
   ) {
-    const desfecho = await executarEtapaDesfecho(deps, {
-      turn: turno,
-      estado,
-      turnsAnteriores,
-    });
-    updateTurns((current) => current.map((item) => (item.id === desfecho.turn.id ? desfecho.turn : item)));
-    applyCampaign(desfecho.estado);
+    marcarEtapa({ turnId: turno.id, etapa: 'desfecho' });
+    try {
+      const desfecho = await executarEtapaDesfecho(deps, {
+        turn: turno,
+        estado,
+        turnsAnteriores,
+      });
+      const transcricao = currentTurns().map((item) =>
+        item.id === desfecho.turn.id ? desfecho.turn : item,
+      );
+      commitCampaign(desfecho.estado, transcricao);
 
-    if (desfecho.turn.phase === 'completa') {
-      announce('Desfecho narrado pelo Mestre.');
+      if (desfecho.turn.phase === 'completa') {
+        announce('Desfecho narrado pelo Mestre.');
+      }
+    } finally {
+      marcarEtapa(null);
     }
   }
 
@@ -193,38 +271,45 @@ export default function App() {
     turnsAnteriores: ChronicleTurn[],
     estadoInicial: CampaignState,
   ) {
-    const deps = criarDependencias(config);
+    const deps = criarDependencias(config, campaignRef.current);
     let turno = turnoInicial;
     let estado = estadoInicial;
 
     if (turno.phase === 'pendente-leitura') {
-      const leitura = await executarEtapaLeitura(deps, {
-        turn: turno,
-        estado,
-        turnsAnteriores,
-      });
-      turno = leitura.turn;
-      estado = leitura.estado;
-      updateTurns((current) => current.map((item) => (item.id === turno.id ? turno : item)));
-      applyCampaign(estado);
+      marcarEtapa({ turnId: turno.id, etapa: 'leitura' });
+      try {
+        const leitura = await executarEtapaLeitura(deps, {
+          turn: turno,
+          estado,
+          turnsAnteriores,
+        });
+        turno = leitura.turn;
+        estado = leitura.estado;
+        const transcricao = currentTurns().map((item) =>
+          item.id === turno.id ? turno : item,
+        );
+        commitCampaign(estado, transcricao);
 
-      if (turno.phase === 'erro') {
-        return;
-      }
-
-      if (turno.phase === 'pendente-rolagem') {
-        if (turno.decision?.teste_proposto) {
-          const preparo = prepararAdjudicacao(deps.ruleset, turno.decision.teste_proposto, estado);
-          announce(
-            `Teste proposto de ${preparo.periciaLabel}, CD ${preparo.cd}. Role o D20 para continuar.`,
-          );
+        if (turno.phase === 'erro') {
+          return;
         }
-        return;
-      }
 
-      announce('Resposta do Mestre recebida.');
-      if (turno.phase !== 'pendente-desfecho') {
-        return;
+        if (turno.phase === 'pendente-rolagem') {
+          if (turno.decision?.teste_proposto) {
+            const preparo = prepararAdjudicacao(deps.ruleset, turno.decision.teste_proposto, estado);
+            announce(
+              `Teste proposto de ${preparo.periciaLabel}, CD ${preparo.cd}. Role o D20 para continuar.`,
+            );
+          }
+          return;
+        }
+
+        announce('Resposta do Mestre recebida.');
+        if (turno.phase !== 'pendente-desfecho') {
+          return;
+        }
+      } finally {
+        marcarEtapa(null);
       }
     }
 
@@ -236,25 +321,25 @@ export default function App() {
    * Síncrona e local (sem rede); guarda contra clique duplo e rerrolagem.
    */
   function handleRoll(turnId: string) {
-    if (!settings || rollingTurnRef.current !== null) {
+    if (rollingTurnRef.current !== null) {
       return;
     }
-    const current = turnsRef.current;
+    const current = currentTurns();
     const target = current.find((turn) => turn.id === turnId);
     if (!target || target.phase !== 'pendente-rolagem' || target.resolution) {
       return;
     }
-    const estado = campaignRef.current;
-    if (!estado) {
+    const save = campaignRef.current;
+    if (!save) {
       return;
     }
     const turnsAnteriores = current.filter((turn) => turn.id !== turnId);
-    const deps = criarDependencias(settings.config);
+    const deps = criarDependencias(settings?.config ?? null, save);
     rollingTurnRef.current = turnId;
     try {
-      const rolado = resolverRolagem(deps, { turn: target, estado, turnsAnteriores });
-      updateTurns((items) => items.map((item) => (item.id === turnId ? rolado.turn : item)));
-      applyCampaign(rolado.estado);
+      const rolado = resolverRolagem(deps, { turn: target, estado: save.estado, turnsAnteriores });
+      const transcricao = current.map((item) => (item.id === turnId ? rolado.turn : item));
+      commitCampaign(rolado.estado, transcricao);
       setRollingTurnId(turnId);
     } catch {
       rollingTurnRef.current = null;
@@ -263,7 +348,7 @@ export default function App() {
   }
 
   /**
-   * Fim da revelação (3 estágios, "Pular animação" ou reduced motion): idempotente.
+   * Fim da revelação (4 estágios, "Pular animação" ou reduced motion): idempotente.
    * Anuncia o resultado uma única vez e, no modo normal, inicia o desfecho.
    */
   function handleRevealEnd(turnId: string) {
@@ -273,7 +358,7 @@ export default function App() {
     rollingTurnRef.current = null;
     setRollingTurnId(null);
 
-    const target = turnsRef.current.find((turn) => turn.id === turnId);
+    const target = currentTurns().find((turn) => turn.id === turnId);
     if (!target) {
       return;
     }
@@ -285,16 +370,20 @@ export default function App() {
         }.`,
       );
     }
-    if (target.phase !== 'pendente-desfecho' || !settings) {
+    if (target.phase !== 'pendente-desfecho') {
       return;
     }
-    const estado = campaignRef.current;
-    if (!estado) {
+    const save = campaignRef.current;
+    if (!save) {
       return;
     }
-    const turnsAnteriores = turnsRef.current.filter((turn) => turn.id !== turnId);
-    const deps = criarDependencias(settings.config);
-    void narrarDesfecho(deps, target, estado, turnsAnteriores);
+    if (!settings) {
+      announce('Teste resolvido. Configure sua chave para o Mestre narrar o desfecho.');
+      return;
+    }
+    const turnsAnteriores = currentTurns().filter((turn) => turn.id !== turnId);
+    const deps = criarDependencias(settings.config, save);
+    void narrarDesfecho(deps, target, save.estado, turnsAnteriores);
   }
 
   async function dispatchTurn(pending: PendingAction, config: AIConfig) {
@@ -302,12 +391,12 @@ export default function App() {
     if (action.length < 2) {
       return;
     }
-    const estado = campaignRef.current;
-    if (!estado) {
+    const save = campaignRef.current;
+    if (!save) {
       return;
     }
 
-    const turnsAnteriores = [...turnsRef.current];
+    const turnsAnteriores = [...currentTurns()];
     const newTurn = criarTurno({
       id: createTurnId(),
       action,
@@ -316,15 +405,15 @@ export default function App() {
       mode: modoDePreferencia(prefs.modoEconomico),
     });
 
-    updateTurns((current) => [...current, newTurn]);
-    await executarFluxo(config, newTurn, turnsAnteriores, estado);
+    commitCampaign(save.estado, [...turnsAnteriores, newTurn]);
+    await executarFluxo(config, newTurn, turnsAnteriores, save.estado);
   }
 
   function handleRetry(turnId: string) {
     if (!settings) {
       return;
     }
-    const current = turnsRef.current;
+    const current = currentTurns();
     if (fluxoAtivo()) {
       return;
     }
@@ -336,8 +425,8 @@ export default function App() {
     if (current[current.length - 1]?.id !== turnId) {
       return;
     }
-    const estado = campaignRef.current;
-    if (!estado) {
+    const save = campaignRef.current;
+    if (!save) {
       return;
     }
 
@@ -355,8 +444,62 @@ export default function App() {
             meta: undefined,
           };
 
-    updateTurns((items) => items.map((item) => (item.id === turnId ? retomado : item)));
-    void executarFluxo(settings.config, retomado, turnsAnteriores, estado);
+    commitCampaign(
+      save.estado,
+      current.map((item) => (item.id === turnId ? retomado : item)),
+    );
+    void executarFluxo(settings.config, retomado, turnsAnteriores, save.estado);
+  }
+
+  /** Retomada manual de turno pendente de leitura (ex.: após recarregar a aba). */
+  function handleContinueReading(turnId: string) {
+    if (emExecucao()) {
+      return;
+    }
+    const current = currentTurns();
+    const target = current.find((turn) => turn.id === turnId);
+    if (!target || target.phase !== 'pendente-leitura' || target.decision) {
+      return;
+    }
+    if (current[current.length - 1]?.id !== turnId) {
+      return;
+    }
+    const save = campaignRef.current;
+    if (!save) {
+      return;
+    }
+    if (!settings) {
+      openSettings();
+      return;
+    }
+    const turnsAnteriores = current.filter((turn) => turn.id !== turnId);
+    void executarFluxo(settings.config, target, turnsAnteriores, save.estado);
+  }
+
+  /** Retomada manual de turno pendente de desfecho: reusa a ResolucaoTeste sem rerolar. */
+  function handleContinueOutcome(turnId: string) {
+    if (emExecucao()) {
+      return;
+    }
+    const current = currentTurns();
+    const target = current.find((turn) => turn.id === turnId);
+    if (!target || target.phase !== 'pendente-desfecho') {
+      return;
+    }
+    if (current[current.length - 1]?.id !== turnId) {
+      return;
+    }
+    const save = campaignRef.current;
+    if (!save) {
+      return;
+    }
+    if (!settings) {
+      openSettings();
+      return;
+    }
+    const turnsAnteriores = current.filter((turn) => turn.id !== turnId);
+    const deps = criarDependencias(settings.config, save);
+    void narrarDesfecho(deps, target, save.estado, turnsAnteriores);
   }
 
   function handleSubmitDraft() {
@@ -423,35 +566,60 @@ export default function App() {
   }
 
   function resetChronicle() {
-    turnsRef.current = [];
     rollingTurnRef.current = null;
     setRollingTurnId(null);
-    setTurns([]);
+    marcarEtapa(null);
     setDraft('');
     setPendingAction(null);
     setMobilePanel(null);
   }
 
+  function persistirSaveIndicador(resultado: ReturnType<typeof gravarSave>) {
+    if (resultado.status === 'ok') {
+      setSaveIndicator({ status: 'saved', salvoEm: resultado.salvoEm });
+    } else {
+      setSaveIndicator({ status: 'error', mensagem: resultado.mensagem });
+    }
+  }
+
   function handleCreateCharacter(ficha: CharacterSheet) {
-    applyCampaign(criarEstadoInicial(ficha, placeholderWorld, placeholderAdventure));
+    const agora = new Date().toISOString();
+    const nova = criarNovaCampanha({
+      id: createCampaignId(),
+      agora,
+      ficha,
+      bundle: placeholderWorldBundle,
+    });
     resetChronicle();
+    setCompactionNotice(null);
+    campaignRef.current = nova;
+    setCampaign(nova);
+    persistirSaveIndicador(gravarSave(nova));
     announce(`Personagem ${ficha.nome} criado. A abertura da aventura está pronta.`);
   }
 
   function handleNewCharacter() {
-    applyCampaign(null);
+    campaignRef.current = null;
+    setCampaign(null);
+    setCompactionNotice(null);
+    setSaveIndicator({ status: 'idle' });
     resetChronicle();
     announce('Criação de novo personagem aberta.');
   }
 
-  const character = campaign?.personagem ?? null;
+  const turns = campaign?.transcricao ?? [];
+  const character = campaign?.estado.personagem ?? null;
+  const campanhaBundle = useMemo(
+    () => (campaign ? bundleDaCampanha(campaign) : null),
+    [campaign],
+  );
   const lexicoDestaque = useMemo(
     () =>
       criarLexicoDestaque({
-        bundle: placeholderWorldBundle,
-        personagem: campaign?.personagem ?? null,
+        bundle: campanhaBundle ?? placeholderWorldBundle,
+        personagem: campaign?.estado.personagem ?? null,
       }),
-    [campaign?.personagem],
+    [campanhaBundle, campaign?.estado.personagem],
   );
   const pendingTurn = turns.find(
     (turn) =>
@@ -459,26 +627,30 @@ export default function App() {
       turn.phase === 'pendente-rolagem' ||
       turn.phase === 'pendente-desfecho',
   );
+  const emEtapa = rollingTurnId !== null || runningStage !== null;
   let loadingStage: EtapaCarregamento | null = null;
   if (rollingTurnId !== null) {
     loadingStage = 'revelando-rolagem';
-  } else if (pendingTurn) {
-    loadingStage =
-      pendingTurn.phase === 'pendente-rolagem'
-        ? 'aguardando-rolagem'
-        : pendingTurn.phase === 'pendente-desfecho'
-          ? 'desfecho'
-          : 'leitura';
+  } else if (runningStage?.etapa === 'leitura') {
+    loadingStage = 'leitura';
+  } else if (runningStage?.etapa === 'desfecho') {
+    loadingStage = 'desfecho';
+  } else if (pendingTurn?.phase === 'pendente-rolagem') {
+    loadingStage = 'aguardando-rolagem';
+  } else if (pendingTurn?.phase === 'pendente-desfecho') {
+    loadingStage = 'aguardando-desfecho';
+  } else if (pendingTurn?.phase === 'pendente-leitura') {
+    loadingStage = 'aguardando-leitura';
   }
-  const isLoading = loadingStage !== null;
   const latestTurn = turns[turns.length - 1] ?? null;
   const latestSuggestionTurn = [...turns]
     .reverse()
     .find((turn) => turn.decision !== undefined || turn.outcome !== undefined);
+  const aventuraAtual = campanhaBundle?.aventuras[0] ?? placeholderAdventure;
   const suggestions: DmSuggestion[] =
     latestSuggestionTurn?.outcome?.sugestoes ??
     latestSuggestionTurn?.decision?.sugestoes ??
-    placeholderAdventure.sugestoesIniciais;
+    aventuraAtual.sugestoesIniciais;
   const suggestionsSource: 'initial' | 'master' = latestSuggestionTurn ? 'master' : 'initial';
   const jsonValidated = turns.some((turn) => turn.decision !== undefined);
   const hasResolvedTest = turns.some((turn) => turn.resolution !== undefined);
@@ -498,6 +670,7 @@ export default function App() {
         canInstall={canInstall}
         onInstall={handleInstall}
         showPanels={character !== null}
+        saveIndicator={saveIndicator}
       />
 
       {!isOnline && (
@@ -508,6 +681,13 @@ export default function App() {
               ? 'Você está offline. A crônica continua legível, mas o Mestre precisa de conexão para responder.'
               : 'Você está offline. A criação continua disponível com sugestões locais; a assistência de IA precisa de conexão.'}
           </span>
+        </div>
+      )}
+
+      {saveIndicator.status === 'error' && (
+        <div className="save-error-banner" role="alert">
+          <IconAlert aria-hidden="true" />
+          <span>{saveIndicator.mensagem}</span>
         </div>
       )}
 
@@ -526,15 +706,19 @@ export default function App() {
             <Chronicle
               turns={turns}
               hasConfig={Boolean(settings)}
-              busy={isLoading}
+              busy={emEtapa}
               latestTurnId={latestTurn?.id ?? null}
               onOpenSettings={openSettings}
               onRetry={handleRetry}
               onRoll={handleRoll}
               onRevealEnd={handleRevealEnd}
+              onContinueReading={handleContinueReading}
+              onContinueOutcome={handleContinueOutcome}
               prepararTeste={prepararTeste}
               rollingTurnId={rollingTurnId}
               lexicoDestaque={lexicoDestaque}
+              resumo={campaign.resumo}
+              avisoCompactacao={compactionNotice}
               feedRef={feedRef}
             />
             <ComposerDock
@@ -555,7 +739,7 @@ export default function App() {
             isOpen={mobilePanel === 'sheet'}
             onClose={closeMobilePanel}
             character={character}
-            relations={campaign.relacoes}
+            relations={campaign.estado.relacoes}
             onNewCharacter={handleNewCharacter}
           />
 

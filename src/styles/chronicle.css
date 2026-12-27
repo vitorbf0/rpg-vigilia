@@ -1624,3 +1624,61 @@
     animation: none !important;
   }
 }
+
+/* Retomada manual de turno pendente e avisos de compactação */
+.turn-resume {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 13px 14px;
+  border: 1px solid rgba(209, 169, 97, 0.26);
+  border-radius: 12px;
+  background: linear-gradient(120deg, rgba(209, 169, 97, 0.08), rgba(18, 24, 36, 0.65) 70%);
+}
+
+.turn-resume-text {
+  margin: 0;
+  color: var(--mist-300);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.compact-notice {
+  margin: 0 0 16px;
+  padding: 10px 13px;
+  border: 1px solid rgba(209, 169, 97, 0.28);
+  border-radius: 10px;
+  background: rgba(209, 169, 97, 0.08);
+  color: var(--brass-200);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.chronicle-resumo {
+  margin: 0 0 18px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  background: rgba(15, 22, 35, 0.55);
+  color: var(--mist-300);
+  font-size: 13px;
+}
+
+.chronicle-resumo summary {
+  cursor: pointer;
+  color: var(--parchment-100);
+  font-weight: 600;
+}
+
+.chronicle-resumo-texto {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chronicle-resumo-texto p {
+  margin: 0;
+  line-height: 1.45;
+}

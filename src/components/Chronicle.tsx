@@ -13,6 +13,7 @@ import {
   type LexicoDestaque,
 } from '../game/destaqueNarrativo';
 import type { CheckPreparation, CheckRequest } from '../game/rules/types';
+import type { CampaignResumo } from '../game/schema';
 import { formatLatency, skillTone } from '../lib/format';
 import { BrandMark } from './BrandMark';
 import { IconAlert, IconBook, IconKey, IconRetry, IconShieldCheck } from './Icons';
@@ -27,9 +28,13 @@ interface ChronicleProps {
   onRetry: (turnId: string) => void;
   onRoll: (turnId: string) => void;
   onRevealEnd: (turnId: string) => void;
+  onContinueReading?: (turnId: string) => void;
+  onContinueOutcome?: (turnId: string) => void;
   prepararTeste: (pedido: CheckRequest) => CheckPreparation;
   rollingTurnId: string | null;
   lexicoDestaque?: LexicoDestaque;
+  resumo?: CampaignResumo | null;
+  avisoCompactacao?: string | null;
   feedRef: RefObject<HTMLDivElement | null>;
 }
 
@@ -263,6 +268,8 @@ function TurnEntry({
   onOpenSettings,
   onRoll,
   onRevealEnd,
+  onContinueReading,
+  onContinueOutcome,
   prepararTeste,
 }: {
   turn: ChronicleTurn;
@@ -274,6 +281,8 @@ function TurnEntry({
   onOpenSettings: () => void;
   onRoll: (turnId: string) => void;
   onRevealEnd: (turnId: string) => void;
+  onContinueReading: (turnId: string) => void;
+  onContinueOutcome: (turnId: string) => void;
   prepararTeste: (pedido: CheckRequest) => CheckPreparation;
 }) {
   const tagLabel = turn.tag ?? 'Ação livre';
@@ -284,6 +293,8 @@ function TurnEntry({
   const revealing = rolling && Boolean(turn.resolution);
   const waitingRoll =
     turn.phase === 'pendente-rolagem' && Boolean(turn.decision?.teste_proposto) && !turn.resolution;
+  const readingPaused = turn.phase === 'pendente-leitura' && !hasDecision && !busy && isLatest;
+  const outcomePaused = pendingOutcome && !revealing && !busy && isLatest;
 
   return (
     <article className="turn" aria-label="Seu turno na mesa">
@@ -300,7 +311,24 @@ function TurnEntry({
         <p className="player-action">{turn.action}</p>
       </div>
 
-      {turn.phase === 'pendente-leitura' && !hasDecision && <MasterThinking />}
+      {turn.phase === 'pendente-leitura' && !hasDecision && !readingPaused && <MasterThinking />}
+
+      {readingPaused && (
+        <div className="turn-resume" role="group" aria-label="Leitura em pausa">
+          <p className="turn-resume-text">
+            A leitura desta ação ficou em pausa. Retome de onde parou quando quiser.
+          </p>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => onContinueReading(turn.id)}
+            disabled={busy}
+          >
+            <IconRetry aria-hidden="true" />
+            Continuar leitura
+          </button>
+        </div>
+      )}
 
       {hasDecision && turn.decision && (
         <div className="master-reply">
@@ -322,11 +350,29 @@ function TurnEntry({
             <RollCard
               resolution={turn.resolution}
               mode={turn.mode}
-              pendingOutcome={pendingOutcome && !revealing}
+              pendingOutcome={pendingOutcome && !revealing && busy}
               revealing={revealing}
               seed={turn.id}
               onRevealEnd={() => onRevealEnd(turn.id)}
             />
+          )}
+
+          {outcomePaused && (
+            <div className="turn-resume" role="group" aria-label="Desfecho em pausa">
+              <p className="turn-resume-text">
+                A rolagem já foi feita pelo Ruleset e foi mantida. Continue o desfecho sem rolar de
+                novo.
+              </p>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => onContinueOutcome(turn.id)}
+                disabled={busy}
+              >
+                <IconRetry aria-hidden="true" />
+                Tentar novamente
+              </button>
+            </div>
           )}
 
           {turn.outcome && <Prose text={turn.outcome.narracao} lexico={lexico} />}
@@ -360,9 +406,13 @@ export function Chronicle({
   onRetry,
   onRoll,
   onRevealEnd,
+  onContinueReading = () => {},
+  onContinueOutcome = () => {},
   prepararTeste,
   rollingTurnId,
   lexicoDestaque,
+  resumo = null,
+  avisoCompactacao = null,
   feedRef,
 }: ChronicleProps) {
   const lexico = lexicoDestaque ?? LEXICO_PADRAO;
@@ -397,6 +447,26 @@ export function Chronicle({
           ))}
         </div>
 
+        {avisoCompactacao && (
+          <p className="compact-notice" role="status">
+            {avisoCompactacao}
+          </p>
+        )}
+
+        {resumo && resumo.turnosCompactados > 0 && (
+          <details className="chronicle-resumo">
+            <summary>
+              Resumo dos turnos anteriores ({resumo.turnosCompactados}{' '}
+              {resumo.turnosCompactados === 1 ? 'compactado' : 'compactados'})
+            </summary>
+            <div className="chronicle-resumo-texto">
+              {resumo.texto.split('\n').map((linha, index) => (
+                <p key={index}>{linha}</p>
+              ))}
+            </div>
+          </details>
+        )}
+
         {hasMasterProse && <EntityLegend />}
 
         {!hasConfig && turns.length === 0 && <SetupCard onOpenSettings={onOpenSettings} />}
@@ -413,6 +483,8 @@ export function Chronicle({
             onOpenSettings={onOpenSettings}
             onRoll={onRoll}
             onRevealEnd={onRevealEnd}
+            onContinueReading={onContinueReading}
+            onContinueOutcome={onContinueOutcome}
             prepararTeste={prepararTeste}
           />
         ))}
