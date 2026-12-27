@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+/// <reference types="vite-plugin-pwa/client" />
 
 /**
  * Chaves locais de desenvolvimento injetadas por `vite.config.ts` somente em

@@ -246,6 +246,60 @@
   font-size: 17px;
 }
 
+.update-banner {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 9px 16px;
+  border-bottom: 1px solid rgba(209, 169, 97, 0.28);
+  background: linear-gradient(90deg, rgba(209, 169, 97, 0.15), rgba(126, 173, 213, 0.1));
+  color: var(--parchment-100);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.update-banner-copy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.update-banner-copy svg {
+  flex-shrink: 0;
+  color: var(--brass-300);
+  font-size: 17px;
+}
+
+.update-banner-text {
+  margin: 0;
+}
+
+.update-banner-text strong {
+  color: var(--parchment-50);
+  font-weight: 700;
+}
+
+.update-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+
+@media (max-width: 560px) {
+  .update-banner {
+    padding: 9px 12px;
+  }
+
+  .update-banner-actions {
+    margin-left: 0;
+  }
+}
+
 /* Estrutura de três colunas */
 .workspace {
   position: relative;

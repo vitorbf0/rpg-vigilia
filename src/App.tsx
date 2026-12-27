@@ -23,7 +23,9 @@ import { IconAlert, IconWifiOff } from './components/Icons';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SheetPanel } from './components/SheetPanel';
 import { TopBar, type SaveIndicatorState } from './components/TopBar';
+import { UpdateBanner } from './components/UpdateBanner';
 import { placeholderWorldBundle } from './content/placeholderWorld';
+import { usePwaUpdate } from './hooks/usePwaUpdate';
 import { prepararAdjudicacao } from './game/adjudicacao';
 import type { CharacterSheet } from './game/character';
 import { criarLexicoDestaque } from './game/destaqueNarrativo';
@@ -159,6 +161,7 @@ export default function App() {
   const [compactionNotice, setCompactionNotice] = useState<string | null>(null);
   const [campaignDialog, setCampaignDialog] = useState<CampaignDialog>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const pwaUpdate = usePwaUpdate();
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null);
   const [rollingTurnId, setRollingTurnId] = useState<string | null>(null);
@@ -726,6 +729,7 @@ export default function App() {
       turn.phase === 'pendente-desfecho',
   );
   const emEtapa = rollingTurnId !== null || runningStage !== null;
+  const updateBlocked = emEtapa || pendingAction !== null;
   let loadingStage: EtapaCarregamento | null = null;
   if (rollingTurnId !== null) {
     loadingStage = 'revelando-rolagem';
@@ -772,6 +776,14 @@ export default function App() {
         showPanels={character !== null}
         saveIndicator={saveIndicator}
       />
+
+      {pwaUpdate.needRefresh && (
+        <UpdateBanner
+          blocked={updateBlocked}
+          onUpdate={pwaUpdate.updateNow}
+          onDismiss={pwaUpdate.dismiss}
+        />
+      )}
 
       {!isOnline && (
         <div className="offline-banner" role="status">

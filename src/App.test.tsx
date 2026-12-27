@@ -16,6 +16,7 @@ import {
 } from './game/__fixtures__/saveFixture';
 import { SAVE_STORAGE_KEY } from './game/saveStore';
 import { campaignSaveSchema, type CampaignSave } from './game/schema';
+import { pwaMock } from './test/pwaRegisterMock';
 
 const GEMINI_CONFIG: AIConfig = {
   provider: 'gemini',
@@ -222,6 +223,7 @@ async function aguardarProsa(trecho: string | RegExp): Promise<void> {
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
+  pwaMock.reset();
   // jsdom usa viewport 1024px; fixa o layout desktop e movimento normal para os testes de App.
   stubMatchMedia();
 });
@@ -1500,5 +1502,72 @@ describe('App — campanha, backups e importação (Fase 1C)', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+});
+
+describe('App — atualização do PWA (Fase 1C)', () => {
+  it('mostra o banner de nova versão e atualiza pelo service worker ao confirmar', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    expect(screen.queryByText('Nova versão do Vigília disponível.')).not.toBeInTheDocument();
+
+    act(() => pwaMock.setNeedRefresh(true));
+    expect(screen.getByText('Nova versão do Vigília disponível.')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Atualize agora para carregar as melhorias mais recentes/),
+    ).toBeInTheDocument();
+    const atualizar = screen.getByRole('button', { name: 'Atualizar agora' });
+    expect(atualizar).toBeEnabled();
+
+    await user.click(atualizar);
+    expect(pwaMock.updateCalls).toEqual([true]);
+    expect(screen.queryByText('Nova versão do Vigília disponível.')).not.toBeInTheDocument();
+  });
+
+  it('adia a atualização sem recarregar e mantém o banner escondido', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    act(() => pwaMock.setNeedRefresh(true));
+
+    await user.click(screen.getByRole('button', { name: 'Depois' }));
+
+    expect(pwaMock.updateCalls).toEqual([]);
+    expect(screen.queryByText('Nova versão do Vigília disponível.')).not.toBeInTheDocument();
+  });
+
+  it('bloqueia a atualização durante a leitura do Mestre e libera quando o turno termina', async () => {
+    const user = userEvent.setup();
+    const leitura = deferred<Response>();
+    stubGemini((etapa) => {
+      if (etapa === 'leitura') {
+        return leitura.promise;
+      }
+      return geminiHttpResponse(VALID_OUTCOME);
+    });
+    seedSession();
+    render(<App />);
+    await createViajante(user);
+
+    await enviarAcao(user, 'Deixo uma moeda de prata no balcão.');
+    act(() => pwaMock.setNeedRefresh(true));
+
+    const atualizar = await screen.findByRole('button', { name: 'Atualizar agora' });
+    expect(atualizar).toBeDisabled();
+    expect(
+      screen.getByText(/Termine o turno atual para atualizar sem perder o progresso/),
+    ).toBeInTheDocument();
+    await user.click(atualizar);
+    expect(pwaMock.updateCalls).toEqual([]);
+
+    await act(async () => {
+      leitura.resolve(geminiHttpResponse(VALID_DECISION_NO_TEST));
+    });
+    await aguardarProsa(/Você deixa a moeda de prata no balcão/);
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Atualizar agora' })).toBeEnabled(),
+    );
+    await user.click(screen.getByRole('button', { name: 'Atualizar agora' }));
+    expect(pwaMock.updateCalls).toEqual([true]);
   });
 });

@@ -24,8 +24,10 @@ export default defineConfig(({ command, mode }) => {
     plugins: [
       react(),
       VitePWA({
-        registerType: 'autoUpdate',
-        injectRegister: 'auto',
+        // T-09: o service worker nunca recarrega a aba sozinho. O banner do app
+        // pede confirmação e só libera a atualização fora de um turno em andamento.
+        registerType: 'prompt',
+        injectRegister: null,
         includeAssets: ['favicon.svg'],
         manifest: {
           name: 'Vigília — RPG narrativo solo',
@@ -52,8 +54,6 @@ export default defineConfig(({ command, mode }) => {
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,woff,woff2}'],
           cleanupOutdatedCaches: true,
-          clientsClaim: true,
-          skipWaiting: true,
           navigateFallback: 'index.html',
         },
       }),
