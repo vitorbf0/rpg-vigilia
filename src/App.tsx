@@ -15,6 +15,7 @@ import {
 } from './app/turn';
 import type { ChronicleTurn, PendingAction } from './app/types';
 import { AdventureRail } from './components/AdventureRail';
+import { CampaignPanel } from './components/CampaignPanel';
 import { CharacterCreation } from './components/CharacterCreation';
 import { Chronicle } from './components/Chronicle';
 import { ComposerDock, type EtapaCarregamento } from './components/ComposerDock';
@@ -22,13 +23,20 @@ import { IconAlert, IconWifiOff } from './components/Icons';
 import { SettingsPanel } from './components/SettingsPanel';
 import { SheetPanel } from './components/SheetPanel';
 import { TopBar, type SaveIndicatorState } from './components/TopBar';
-import { placeholderAdventure, placeholderWorldBundle } from './content/placeholderWorld';
+import { placeholderWorldBundle } from './content/placeholderWorld';
 import { prepararAdjudicacao } from './game/adjudicacao';
 import type { CharacterSheet } from './game/character';
 import { criarLexicoDestaque } from './game/destaqueNarrativo';
 import { d20Medio } from './game/rules/d20Medio';
 import type { CheckRequest } from './game/rules/types';
-import { carregarSave, compactarTurnos, gravarSave } from './game/saveStore';
+import {
+  carregarSave,
+  compactarTurnos,
+  exportarSave,
+  gravarSave,
+  limparSave,
+  nomeArquivoExportacao,
+} from './game/saveStore';
 import type { CampaignSave, CampaignState } from './game/schema';
 import {
   atualizarCampanha,
@@ -41,9 +49,38 @@ import { useMediaQuery } from './hooks/useMediaQuery';
 
 type MobilePanel = 'adventure' | 'sheet' | null;
 
+type CampaignDialog = 'menu' | 'confirm-new' | null;
+
+type SaveIssueStatus =
+  | 'corrompido'
+  | 'versao_futura'
+  | 'versao_desconhecida'
+  | 'invalido'
+  | 'incompativel'
+  | 'indisponivel';
+
+interface SaveIssue {
+  status: SaveIssueStatus;
+  mensagem: string;
+  detalhes: string[];
+}
+
 interface EtapaEmExecucao {
   turnId: string;
   etapa: 'leitura' | 'desfecho';
+}
+
+function baixarArquivoJson(nome: string, conteudo: string): void {
+  const blob = new Blob([conteudo], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = nome;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
 
 function createTurnId(): string {
@@ -104,12 +141,23 @@ export default function App() {
   const [campaign, setCampaign] = useState<CampaignSave | null>(() =>
     initialLoad.status === 'ok' ? initialLoad.save : null,
   );
+  const [saveIssue, setSaveIssue] = useState<SaveIssue | null>(() => {
+    if (initialLoad.status === 'ok' || initialLoad.status === 'vazio') {
+      return null;
+    }
+    return {
+      status: initialLoad.status,
+      mensagem: initialLoad.mensagem,
+      detalhes: initialLoad.status === 'invalido' ? initialLoad.erros : [],
+    };
+  });
   const [saveIndicator, setSaveIndicator] = useState<SaveIndicatorState>(() =>
     initialLoad.status === 'ok'
       ? { status: 'saved', salvoEm: initialLoad.save.atualizadaEm }
       : { status: 'idle' },
   );
   const [compactionNotice, setCompactionNotice] = useState<string | null>(null);
+  const [campaignDialog, setCampaignDialog] = useState<CampaignDialog>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [mobilePanel, setMobilePanel] = useState<MobilePanel>(null);
@@ -196,6 +244,16 @@ export default function App() {
   const closeMobilePanel = useCallback(() => setMobilePanel(null), []);
   const openAdventure = useCallback(() => setMobilePanel('adventure'), []);
   const openSheet = useCallback(() => setMobilePanel('sheet'), []);
+
+  const openCampaign = useCallback((view: Exclude<CampaignDialog, null> = 'menu') => {
+    setPendingAction(null);
+    setSettingsOpen(false);
+    setMobilePanel(null);
+    setCampaignDialog(view);
+  }, []);
+
+  const openCampaignMenu = useCallback(() => openCampaign('menu'), [openCampaign]);
+  const closeCampaign = useCallback(() => setCampaignDialog(null), []);
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -592,19 +650,57 @@ export default function App() {
     });
     resetChronicle();
     setCompactionNotice(null);
+    setSaveIssue(null);
     campaignRef.current = nova;
     setCampaign(nova);
     persistirSaveIndicador(gravarSave(nova));
     announce(`Personagem ${ficha.nome} criado. A abertura da aventura está pronta.`);
   }
 
-  function handleNewCharacter() {
+  function handleExportCampaign(): boolean {
+    const save = campaignRef.current;
+    if (!save) {
+      return false;
+    }
+    try {
+      baixarArquivoJson(nomeArquivoExportacao(save), exportarSave(save));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function handleImportCampaign(save: CampaignSave) {
+    resetChronicle();
+    setCompactionNotice(null);
+    setSaveIssue(null);
+    setCampaignDialog(null);
+    campaignRef.current = save;
+    setCampaign(save);
+    persistirSaveIndicador(gravarSave(save));
+    announce(`Campanha de ${save.estado.personagem.nome} importada.`);
+  }
+
+  function handleConfirmNewCampaign() {
+    limparSave();
     campaignRef.current = null;
     setCampaign(null);
     setCompactionNotice(null);
+    setSaveIssue(null);
     setSaveIndicator({ status: 'idle' });
+    setCampaignDialog(null);
     resetChronicle();
     announce('Criação de novo personagem aberta.');
+  }
+
+  function handleStartFreshFromIssue() {
+    limparSave();
+    setSaveIssue(null);
+    announce('Criação de novo personagem aberta.');
+  }
+
+  function handleDismissSaveIssue() {
+    setSaveIssue(null);
   }
 
   const turns = campaign?.transcricao ?? [];
@@ -613,6 +709,8 @@ export default function App() {
     () => (campaign ? bundleDaCampanha(campaign) : null),
     [campaign],
   );
+  const localAtualId =
+    campaign?.estado.localAtualId ?? campanhaBundle?.mundo.locais[0]?.id ?? '';
   const lexicoDestaque = useMemo(
     () =>
       criarLexicoDestaque({
@@ -646,11 +744,12 @@ export default function App() {
   const latestSuggestionTurn = [...turns]
     .reverse()
     .find((turn) => turn.decision !== undefined || turn.outcome !== undefined);
-  const aventuraAtual = campanhaBundle?.aventuras[0] ?? placeholderAdventure;
+  const aventuraAtual = campanhaBundle?.aventuras[0] ?? null;
   const suggestions: DmSuggestion[] =
     latestSuggestionTurn?.outcome?.sugestoes ??
     latestSuggestionTurn?.decision?.sugestoes ??
-    aventuraAtual.sugestoesIniciais;
+    aventuraAtual?.sugestoesIniciais ??
+    [];
   const suggestionsSource: 'initial' | 'master' = latestSuggestionTurn ? 'master' : 'initial';
   const jsonValidated = turns.some((turn) => turn.decision !== undefined);
   const hasResolvedTest = turns.some((turn) => turn.resolution !== undefined);
@@ -667,6 +766,7 @@ export default function App() {
         onOpenAdventure={openAdventure}
         onOpenSheet={openSheet}
         onOpenSettings={openSettings}
+        onOpenCampaign={openCampaignMenu}
         canInstall={canInstall}
         onInstall={handleInstall}
         showPanels={character !== null}
@@ -691,15 +791,72 @@ export default function App() {
         </div>
       )}
 
-      {campaign && character ? (
+      {saveIssue && (
+        <section className="save-issue" aria-labelledby="save-issue-title">
+          <span className="save-issue-icon" aria-hidden="true">
+            <IconAlert />
+          </span>
+          <div className="save-issue-copy">
+            <div role="alert">
+              <p className="save-issue-title" id="save-issue-title">
+                A campanha salva não pôde ser aberta.
+              </p>
+              <p className="save-issue-text">{saveIssue.mensagem}</p>
+            </div>
+            {saveIssue.detalhes.length > 0 && (
+              <details className="save-issue-details">
+                <summary>Detalhes técnicos</summary>
+                <ul>
+                  {saveIssue.detalhes.map((detalhe, index) => (
+                    <li key={index}>{detalhe}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            <div className="save-issue-actions">
+              {saveIssue.status === 'indisponivel' ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleDismissSaveIssue}
+                >
+                  Continuar sem salvar
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={openCampaignMenu}
+                  >
+                    Importar backup
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleStartFreshFromIssue}
+                  >
+                    Iniciar nova campanha
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {campaign && character && campanhaBundle && aventuraAtual ? (
         <div className="workspace">
           <AdventureRail
             isCompact={isCompact}
             isOpen={mobilePanel === 'adventure'}
             onClose={closeMobilePanel}
+            bundle={campanhaBundle}
+            localAtualId={localAtualId}
             hasKey={Boolean(settings)}
             jsonValidated={jsonValidated}
             hasResolvedTest={hasResolvedTest}
+            campaignSaved={saveIndicator.status === 'saved'}
           />
 
           <main className="chronicle" id="mesa" aria-label="Mesa de prova">
@@ -717,6 +874,8 @@ export default function App() {
               prepararTeste={prepararTeste}
               rollingTurnId={rollingTurnId}
               lexicoDestaque={lexicoDestaque}
+              bundle={campanhaBundle}
+              localAtualId={localAtualId}
               resumo={campaign.resumo}
               avisoCompactacao={compactionNotice}
               feedRef={feedRef}
@@ -740,7 +899,8 @@ export default function App() {
             onClose={closeMobilePanel}
             character={character}
             relations={campaign.estado.relacoes}
-            onNewCharacter={handleNewCharacter}
+            world={campanhaBundle.mundo}
+            onNewCharacter={() => openCampaign('confirm-new')}
           />
 
           {mobilePanel && (
@@ -765,6 +925,18 @@ export default function App() {
           onClose={closeSettings}
           onSave={handleSaveSettings}
           onRemove={handleRemoveKey}
+        />
+      )}
+
+      {campaignDialog && (
+        <CampaignPanel
+          save={campaign}
+          saveIndicator={saveIndicator}
+          startView={campaignDialog}
+          onClose={closeCampaign}
+          onExport={handleExportCampaign}
+          onImport={handleImportCampaign}
+          onNewCampaign={handleConfirmNewCampaign}
         />
       )}
 

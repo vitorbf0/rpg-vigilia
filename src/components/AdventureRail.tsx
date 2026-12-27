@@ -1,34 +1,40 @@
 import { useRef } from 'react';
-import { placeholderAdventure, placeholderWorld } from '../content/placeholderWorld';
+import type { WorldBundle } from '../content/schema';
 import { useDialogBehavior } from '../hooks/useDialogBehavior';
-import { IconCheck, IconChevronDown, IconLock, IconX } from './Icons';
+import { IconCheck, IconChevronDown, IconInfo, IconLock, IconX } from './Icons';
 
 interface AdventureRailProps {
   isCompact: boolean;
   isOpen: boolean;
   onClose: () => void;
+  bundle: WorldBundle;
+  localAtualId: string;
   hasKey: boolean;
   jsonValidated: boolean;
   hasResolvedTest: boolean;
+  campaignSaved: boolean;
 }
-
-const LOCKED_SCENES = new Set(['caminho-da-cinza', 'mina-selada']);
-const ACTIVE_SCENE_ID = 'taberna-corvo-torto';
 
 export function AdventureRail({
   isCompact,
   isOpen,
   onClose,
+  bundle,
+  localAtualId,
   hasKey,
   jsonValidated,
   hasResolvedTest,
+  campaignSaved,
 }: AdventureRailProps) {
   const panelRef = useRef<HTMLElement>(null);
   const active = isCompact && isOpen;
   useDialogBehavior(active, panelRef, onClose);
 
-  const world = placeholderWorld;
-  const adventure = placeholderAdventure;
+  const world = bundle.mundo;
+  const adventure = bundle.aventuras[0];
+  const activeSceneId = world.locais.some((location) => location.id === localAtualId)
+    ? localAtualId
+    : world.locais[0]?.id;
 
   return (
     <aside
@@ -50,10 +56,12 @@ export function AdventureRail({
           </button>
         </div>
 
-        <h2 className="rail-title">{adventure.titulo}</h2>
+        <h2 className="rail-title">{adventure?.titulo ?? 'Aventura'}</h2>
         <div className="rail-tags">
           <span className="soft-tag">{world.manifesto.titulo}</span>
-          <span className="soft-tag soft-tag-brass">Conteúdo placeholder</span>
+          {world.manifesto.status === 'placeholder' && (
+            <span className="soft-tag soft-tag-brass">Conteúdo placeholder</span>
+          )}
         </div>
         <p className="rail-synopsis">{world.manifesto.sinopse}</p>
 
@@ -63,8 +71,8 @@ export function AdventureRail({
           </h3>
           <ol className="scene-list">
             {world.locais.map((location, index) => {
-              const isActive = location.id === ACTIVE_SCENE_ID;
-              const isLocked = LOCKED_SCENES.has(location.id) || !isActive;
+              const isActive = location.id === activeSceneId;
+              const isLocked = !isActive;
               return (
                 <li
                   key={location.id}
@@ -103,8 +111,8 @@ export function AdventureRail({
 
         <section className="phase-card" aria-labelledby="phase-title">
           <div className="phase-card-head">
-            <span className="phase-tag">Fase 1B</span>
-            <h3 id="phase-title">Turno completo</h3>
+            <span className="phase-tag">Fase 1C</span>
+            <h3 id="phase-title">Persistência e retomada</h3>
           </div>
           <p className="phase-lead">O que já funciona nesta página:</p>
           <ul className="phase-checks">
@@ -132,14 +140,20 @@ export function AdventureRail({
               </span>
               Teste resolvido pelo Ruleset
             </li>
+            <li data-done={campaignSaved ? 'true' : 'false'}>
+              <span className="phase-check" aria-hidden="true">
+                {campaignSaved ? <IconCheck /> : null}
+              </span>
+              Campanha salva neste navegador
+            </li>
           </ul>
           <p className="phase-next">
-            <IconLock aria-hidden="true" />
-            <span>Saves e retomada ficam para a próxima subfase da Fase 1.</span>
+            <IconInfo aria-hidden="true" />
+            <span>Exporte um backup ou inicie uma nova campanha pelo botão Campanha.</span>
           </p>
         </section>
 
-        <p className="rail-foot">Vigília 0.1.0 · Fase 1B — adjudicação e turno completo</p>
+        <p className="rail-foot">Vigília 0.1.0 · Fase 1C — persistência e retomada</p>
       </div>
     </aside>
   );

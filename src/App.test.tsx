@@ -537,10 +537,12 @@ describe('App — Mesa de prova', () => {
     await user.click(within(sheet).getByRole('tab', { name: 'Ficha' }));
     await user.click(within(sheet).getByRole('button', { name: 'Criar outro personagem' }));
 
-    expect(
-      screen.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: 'A Taberna do Corvo Torto' })).not.toBeInTheDocument();
+    const confirmacao = screen.getByRole('dialog', { name: 'Campanha e backups' });
+    expect(confirmacao).toHaveTextContent(/substitui a campanha salva/);
+    expect(screen.getByRole('heading', { name: 'A Taberna do Corvo Torto' })).toBeInTheDocument();
+    await user.click(within(confirmacao).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'A Taberna do Corvo Torto' })).toBeInTheDocument();
   });
 
   it('cria um personagem manualmente pela interface antes de abrir a mesa', async () => {
@@ -1255,5 +1257,248 @@ describe('App — persistência e retomada (Fase 1C)', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(
       'O armazenamento local está cheio. Exporte a campanha e libere espaço para continuar salvando.',
     );
+  });
+});
+
+function prepararDownload() {
+  const estado = { nome: '', cliques: 0, blob: null as Blob | null };
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    writable: true,
+    value: vi.fn((blob: Blob) => {
+      estado.blob = blob;
+      return 'blob:vigilia-backup';
+    }),
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    writable: true,
+    value: vi.fn(),
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    estado.nome = this.download;
+    estado.cliques += 1;
+  });
+  return estado;
+}
+
+function textoDoBlob(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(String(leitor.result ?? ''));
+    leitor.onerror = () => reject(leitor.error ?? new Error('Falha ao ler o blob.'));
+    leitor.readAsText(blob);
+  });
+}
+
+describe('App — campanha, backups e importação (Fase 1C)', () => {
+  it('mostra mensagem explicativa para save corrompido e permite iniciar nova campanha', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(SAVE_STORAGE_KEY, '{corrompido');
+    render(<App />);
+
+    const alerta = screen.getByRole('alert');
+    expect(alerta).toHaveTextContent('A campanha salva não pôde ser aberta.');
+    expect(alerta).toHaveTextContent('O conteúdo não contém um JSON válido.');
+    expect(screen.getByRole('button', { name: 'Importar backup' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Iniciar nova campanha' }));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    expect(
+      screen.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }),
+    ).toBeInTheDocument();
+  });
+
+  it('recusa save com versão futura e explica o que fazer sem alterar o arquivo', () => {
+    const futuro = JSON.stringify({ ...saveV1Fixture, schemaVersion: 99 });
+    window.localStorage.setItem(SAVE_STORAGE_KEY, futuro);
+    render(<App />);
+
+    const alerta = screen.getByRole('alert');
+    expect(alerta).toHaveTextContent(/versão mais nova do Vigília/);
+    expect(screen.getByRole('button', { name: 'Importar backup' })).toBeInTheDocument();
+    expect(window.localStorage.getItem(SAVE_STORAGE_KEY)).toBe(futuro);
+  });
+
+  it('recusa save com ruleset incompatível com mensagem clara', () => {
+    const incompativel = JSON.stringify({
+      ...saveV1Fixture,
+      ruleset: { id: 'outro-sistema', versao: '9.9.9' },
+    });
+    window.localStorage.setItem(SAVE_STORAGE_KEY, incompativel);
+    render(<App />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent(/conjunto de regras desconhecido/);
+  });
+
+  it('pede confirmação antes de iniciar nova campanha, mantém a chave e permite cancelar', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    render(<App />);
+    await createViajante(user);
+    const sheet = screen.getByRole('complementary', { name: 'Ficha e relações' });
+
+    await user.click(within(sheet).getByRole('button', { name: 'Criar outro personagem' }));
+    let dialog = screen.getByRole('dialog', { name: 'Campanha e backups' });
+    expect(dialog).toHaveTextContent(/substitui a campanha salva de Viajante/);
+    expect(screen.getByRole('heading', { name: 'A Taberna do Corvo Torto' })).toBeInTheDocument();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem(SAVE_STORAGE_KEY)).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Campanha' }));
+    dialog = screen.getByRole('dialog', { name: 'Campanha e backups' });
+    await user.click(within(dialog).getByRole('button', { name: 'Nova campanha' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Iniciar nova campanha' }));
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }),
+    ).toBeInTheDocument();
+    expect(window.localStorage.getItem(SAVE_STORAGE_KEY)).toBeNull();
+    expect(window.sessionStorage.getItem(AI_STORAGE_KEYS.session)).toContain(GEMINI_CONFIG.apiKey);
+  });
+
+  it('exporta backup JSON formatado com nome vigilia-<id>-<AAAA-MM-DD>.json e sem a chave de IA', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    const fixture = salvarFixture({
+      id: 'partida-export-0001',
+      atualizadaEm: '2026-12-27T12:34:00.000Z',
+    });
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(fixture));
+    const download = prepararDownload();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Campanha' }));
+    const dialog = screen.getByRole('dialog', { name: 'Campanha e backups' });
+    await user.click(within(dialog).getByRole('button', { name: 'Exportar backup' }));
+
+    expect(download.nome).toBe('vigilia-partida-export-0001-2026-12-27.json');
+    expect(download.cliques).toBe(1);
+    expect(download.blob).not.toBeNull();
+    const texto = await textoDoBlob(download.blob as Blob);
+    expect(texto).toContain('\n  "schemaVersion": 1,');
+    const exportado = JSON.parse(texto) as CampaignSave;
+    expect(exportado.id).toBe('partida-export-0001');
+    expect(texto).not.toContain(GEMINI_CONFIG.apiKey);
+    expect(texto).not.toContain(AI_STORAGE_KEYS.session);
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Backup exportado');
+  });
+
+  it('importa backup somente após mostrar resumo e confirmar, substituindo a campanha ativa', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    stubFetch(async () => {
+      throw new Error('fetch não deveria ser chamado neste teste');
+    });
+    window.localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify(salvarFixture({ id: 'partida-ativa-0001' })),
+    );
+    const baseImportada = salvarFixture({
+      id: 'partida-importada-0001',
+      atualizadaEm: '2026-12-27T09:15:00.000Z',
+      transcricao: [turnoCompletoSemTesteFixture],
+    });
+    const importada = campaignSaveSchema.parse({
+      ...baseImportada,
+      estado: {
+        ...baseImportada.estado,
+        personagem: { ...baseImportada.estado.personagem, nome: 'Bruna' },
+      },
+    });
+    render(<App />);
+    expect(screen.getByRole('heading', { name: 'Viajante' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Campanha' }));
+    const dialog = screen.getByRole('dialog', { name: 'Campanha e backups' });
+    const input = within(dialog).getByLabelText('Escolher arquivo de backup') as HTMLInputElement;
+
+    await user.upload(
+      input,
+      new File([JSON.stringify(importada)], 'backup.json', { type: 'application/json' }),
+    );
+
+    expect(
+      await within(dialog).findByRole('heading', { name: 'Confirmar importação' }),
+    ).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Vale da Cinza');
+    expect(dialog).toHaveTextContent('O Dízimo de Cinza');
+    expect(dialog).toHaveTextContent('Bruna');
+    expect(dialog).toHaveTextContent(/27\/12\/2026/);
+    expect(saveGravado().id).toBe('partida-ativa-0001');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+    expect(saveGravado().id).toBe('partida-ativa-0001');
+    expect(
+      within(dialog).queryByRole('heading', { name: 'Confirmar importação' }),
+    ).not.toBeInTheDocument();
+
+    await user.upload(
+      within(dialog).getByLabelText('Escolher arquivo de backup'),
+      new File([JSON.stringify(importada)], 'backup.json', { type: 'application/json' }),
+    );
+    await within(dialog).findByRole('heading', { name: 'Confirmar importação' });
+    await user.click(within(dialog).getByRole('button', { name: 'Substituir campanha' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('heading', { name: 'Bruna' })).toBeInTheDocument();
+    expect(prosaContem(/Você deixa a moeda de prata no balcão/)).toBe(true);
+    expect(screen.getByText('Deixo uma moeda de prata no balcão.')).toBeInTheDocument();
+    const salvo = saveGravado();
+    expect(salvo.id).toBe('partida-importada-0001');
+    expect(salvo.estado.personagem.nome).toBe('Bruna');
+    expect(window.sessionStorage.getItem(AI_STORAGE_KEYS.session)).toContain(GEMINI_CONFIG.apiKey);
+  });
+
+  it('rejeita backup adulterado, versão futura e arquivo grande demais com erro claro', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify(salvarFixture({ id: 'partida-ativa-0002' })),
+    );
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Campanha' }));
+    const dialog = screen.getByRole('dialog', { name: 'Campanha e backups' });
+
+    const upload = async (conteudo: string, nome = 'backup.json') => {
+      const input = within(dialog).getByLabelText('Escolher arquivo de backup') as HTMLInputElement;
+      await user.upload(input, new File([conteudo], nome, { type: 'application/json' }));
+    };
+
+    await upload('{"schemaVersion": 1, "id": "sem-resto"}');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'O save contém dados inválidos ou incompletos.',
+    );
+
+    await upload(JSON.stringify({ ...saveV1Fixture, schemaVersion: 99 }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/versão mais nova do Vigília/);
+
+    await upload('{isto não é json');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+      'O conteúdo não contém um JSON válido.',
+    );
+
+    await upload('x'.repeat(2_097_153), 'grande.json');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/limite de 2 MiB/);
+
+    expect(
+      within(dialog).queryByRole('heading', { name: 'Confirmar importação' }),
+    ).not.toBeInTheDocument();
+    expect(saveGravado().id).toBe('partida-ativa-0002');
+  });
+
+  it('fecha o painel de campanha com Esc e devolve o foco ao gatilho', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+    const trigger = screen.getByRole('button', { name: 'Campanha' });
+    await user.click(trigger);
+    expect(screen.getByRole('dialog', { name: 'Campanha e backups' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });

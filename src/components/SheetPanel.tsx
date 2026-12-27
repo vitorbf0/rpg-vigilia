@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { placeholderWorld } from '../content/placeholderWorld';
+import type { WorldPack } from '../content/schema';
 import { NOTA_RELACAO_INICIAL } from '../game/campaign';
 import type { CharacterSheet } from '../game/character';
 import {
@@ -21,6 +21,7 @@ interface SheetPanelProps {
   onClose: () => void;
   character: CharacterSheet;
   relations: Record<string, RelationState>;
+  world: WorldPack;
   onNewCharacter: () => void;
 }
 
@@ -65,6 +66,7 @@ export function SheetPanel({
   onClose,
   character,
   relations,
+  world,
   onNewCharacter,
 }: SheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
@@ -74,7 +76,7 @@ export function SheetPanel({
 
   const derived = d20Medio.derivar(character);
   const hpPercent = Math.max(0, Math.min(100, (character.pvAtual / derived.pvMaximo) * 100));
-  const classeBase = placeholderWorld.classesBase.find((classe) => classe.id === character.classe.id);
+  const classeBase = world.classesBase.find((classe) => classe.id === character.classe.id);
   const armasClasse = character.classe.armasIniciais
     .map((item) => item.trim())
     .filter((item) => item.length > 0);
@@ -295,7 +297,8 @@ export function SheetPanel({
                 Criar outro personagem
               </button>
               <p className="sheet-reset-note">
-                Trocar de personagem reinicia a crônica em memória e mantém sua chave de IA.
+                Criar outro personagem inicia uma nova campanha, substitui a campanha salva neste
+                navegador e mantém sua chave de IA.
               </p>
             </div>
           </div>
@@ -308,7 +311,7 @@ export function SheetPanel({
             tabIndex={0}
           >
             <ul className="relation-list">
-              {placeholderWorld.npcs.map((npc) => {
+              {world.npcs.map((npc) => {
                 const relation = relations[npc.id] ?? {
                   disposicao: 'desconhecido' as const,
                   nota: NOTA_RELACAO_INICIAL,

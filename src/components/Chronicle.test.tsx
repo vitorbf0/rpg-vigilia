@@ -51,7 +51,11 @@ function turnoComNarracao(overrides: Partial<ChronicleTurn> = {}): ChronicleTurn
   };
 }
 
-function renderChronicle(turns: ChronicleTurn[], lexico: LexicoDestaque = lexicoPadrao()) {
+function renderChronicle(
+  turns: ChronicleTurn[],
+  lexico: LexicoDestaque = lexicoPadrao(),
+  overrides: Partial<React.ComponentProps<typeof Chronicle>> = {},
+) {
   return render(
     <Chronicle
       turns={turns}
@@ -67,7 +71,10 @@ function renderChronicle(turns: ChronicleTurn[], lexico: LexicoDestaque = lexico
       }}
       rollingTurnId={null}
       lexicoDestaque={lexico}
+      bundle={placeholderWorldBundle}
+      localAtualId="taberna-corvo-torto"
       feedRef={createRef<HTMLDivElement>()}
+      {...overrides}
     />,
   );
 }
@@ -158,5 +165,25 @@ describe('Chronicle — destaque narrativo local (1B.3)', () => {
   it('omite a legenda enquanto não há narração do Mestre', () => {
     renderChronicle([]);
     expect(screen.queryByText('Legenda de destaques')).not.toBeInTheDocument();
+  });
+
+  it('mostra cena, abertura e aventura do snapshot da campanha, não do placeholder atual', () => {
+    const bundle = structuredClone(placeholderWorldBundle);
+    const cena = bundle.mundo.locais[1]!;
+    cena.nome = 'Cena do Snapshot';
+    bundle.aventuras[0]!.titulo = 'Aventura do Snapshot';
+    bundle.aventuras[0]!.abertura = [
+      'Abertura gravada no snapshot da campanha, longa o suficiente para o schema.',
+    ];
+
+    renderChronicle([], lexicoPadrao(), { bundle, localAtualId: cena.id });
+
+    expect(screen.getByRole('heading', { name: 'Cena do Snapshot' })).toBeInTheDocument();
+    expect(
+      screen.getByText('Abertura gravada no snapshot da campanha, longa o suficiente para o schema.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Aventura do Snapshot')).toBeInTheDocument();
+    expect(screen.queryByText('A Taberna do Corvo Torto')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ao anoitecer, antes do terceiro sino')).not.toBeInTheDocument();
   });
 });

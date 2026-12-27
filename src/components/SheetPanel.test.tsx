@@ -27,6 +27,7 @@ function renderSheet(onNewCharacter = vi.fn()) {
       onClose={vi.fn()}
       character={fichaViajantePlaceholder}
       relations={estado.relacoes}
+      world={placeholderWorld}
       onNewCharacter={onNewCharacter}
     />,
   );
@@ -123,6 +124,7 @@ describe('SheetPanel — ficha viva e relações', () => {
         onClose={vi.fn()}
         character={ficha}
         relations={estado.relacoes}
+        world={placeholderWorld}
         onNewCharacter={vi.fn()}
       />,
     );
@@ -166,12 +168,38 @@ describe('SheetPanel — ficha viva e relações', () => {
     expect(within(panel).queryByText('Magias iniciais')).not.toBeInTheDocument();
   });
 
-  it('oferece criar outro personagem a partir da ficha', async () => {
+  it('oferece criar outro personagem a partir da ficha e avisa que o save será substituído', async () => {
     const user = userEvent.setup();
     const { panel, onNewCharacter } = renderSheet();
 
+    expect(
+      within(panel).getByText(/substitui a campanha salva neste navegador e mantém sua chave de IA/),
+    ).toBeInTheDocument();
     await user.click(within(panel).getByRole('button', { name: 'Criar outro personagem' }));
 
     expect(onNewCharacter).toHaveBeenCalledTimes(1);
+  });
+
+  it('usa o mundo do snapshot salvo para NPCs e classes base', async () => {
+    const user = userEvent.setup();
+    const mundo = structuredClone(placeholderWorld);
+    mundo.npcs[0]!.nome = 'Mestra do Snapshot';
+    const estado = criarEstadoInicial(fichaViajantePlaceholder, mundo, placeholderAdventure);
+    render(
+      <SheetPanel
+        isCompact={false}
+        isOpen={false}
+        onClose={vi.fn()}
+        character={fichaViajantePlaceholder}
+        relations={estado.relacoes}
+        world={mundo}
+        onNewCharacter={vi.fn()}
+      />,
+    );
+    const panel = screen.getByRole('complementary', { name: 'Ficha e relações' });
+
+    await user.click(within(panel).getByRole('tab', { name: 'Relações' }));
+    expect(within(panel).getByRole('heading', { name: 'Mestra do Snapshot' })).toBeInTheDocument();
+    expect(within(panel).queryByText('Odila Varga')).not.toBeInTheDocument();
   });
 });

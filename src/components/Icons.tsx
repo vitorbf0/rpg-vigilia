@@ -238,3 +238,33 @@ export function IconRetry(props: IconProps) {
     </Icon>
   );
 }
+
+export function IconArchive(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M4 7.5h16v11.7H4z" />
+      <path d="M3 4.8h18v2.7H3z" />
+      <path d="M9.5 11.7h5" />
+    </Icon>
+  );
+}
+
+export function IconDownload(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 4v10" />
+      <path d="m8 10 4 4 4-4" />
+      <path d="M5 19.5h14" />
+    </Icon>
+  );
+}
+
+export function IconUpload(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M12 15V5" />
+      <path d="m8 9 4-4 4 4" />
+      <path d="M5 19.5h14" />
+    </Icon>
+  );
+}

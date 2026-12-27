@@ -1,14 +1,9 @@
 import { Fragment, type RefObject } from 'react';
 import type { AIErrorCode } from '../ai/errors';
 import type { ChronicleTurn, TurnErrorInfo, TurnMeta } from '../app/types';
-import {
-  placeholderAdventure,
-  placeholderWorld,
-  placeholderWorldBundle,
-} from '../content/placeholderWorld';
+import type { WorldBundle } from '../content/schema';
 import {
   CATEGORIAS_DESTAQUE,
-  criarLexicoDestaque,
   destacarNarracao,
   type LexicoDestaque,
 } from '../game/destaqueNarrativo';
@@ -32,13 +27,13 @@ interface ChronicleProps {
   onContinueOutcome?: (turnId: string) => void;
   prepararTeste: (pedido: CheckRequest) => CheckPreparation;
   rollingTurnId: string | null;
-  lexicoDestaque?: LexicoDestaque;
+  lexicoDestaque: LexicoDestaque;
+  bundle: WorldBundle;
+  localAtualId: string;
   resumo?: CampaignResumo | null;
   avisoCompactacao?: string | null;
   feedRef: RefObject<HTMLDivElement | null>;
 }
-
-const LEXICO_PADRAO = criarLexicoDestaque({ bundle: placeholderWorldBundle, personagem: null });
 
 const NON_RETRYABLE: ReadonlySet<AIErrorCode> = new Set([
   'invalid_key',
@@ -411,13 +406,17 @@ export function Chronicle({
   prepararTeste,
   rollingTurnId,
   lexicoDestaque,
+  bundle,
+  localAtualId,
   resumo = null,
   avisoCompactacao = null,
   feedRef,
 }: ChronicleProps) {
-  const lexico = lexicoDestaque ?? LEXICO_PADRAO;
+  const lexico = lexicoDestaque;
+  const world = bundle.mundo;
+  const adventure = bundle.aventuras[0];
   const scene =
-    placeholderWorld.locais.find((location) => location.id === 'taberna-corvo-torto') ?? placeholderWorld.locais[0];
+    world.locais.find((location) => location.id === localAtualId) ?? world.locais[0];
   const hasMasterProse = turns.some((turn) => Boolean(turn.decision || turn.outcome));
 
   return (
@@ -430,9 +429,9 @@ export function Chronicle({
           </p>
           <h1 className="scene-title">{scene?.nome ?? 'A aventura começa'}</h1>
           <p className="scene-meta">
-            <span>{placeholderWorld.manifesto.titulo}</span>
+            <span>{world.manifesto.titulo}</span>
             <span className="scene-meta-sep" aria-hidden="true" />
-            <span>Ao anoitecer, antes do terceiro sino</span>
+            <span>{adventure?.titulo ?? 'Aventura em andamento'}</span>
           </p>
           <div className="scene-rule" aria-hidden="true">
             <span />
@@ -442,7 +441,7 @@ export function Chronicle({
         </header>
 
         <div className="opening">
-          {placeholderAdventure.abertura.map((paragraph, index) => (
+          {(adventure?.abertura ?? []).map((paragraph, index) => (
             <p key={index}>{paragraph}</p>
           ))}
         </div>

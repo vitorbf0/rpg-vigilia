@@ -1,7 +1,7 @@
 import { getProviderInfo } from '../ai/providers/catalog';
 import type { LoadedAISettings } from '../ai/keyStore';
 import { BrandMark } from './BrandMark';
-import { IconBook, IconInstall, IconSliders, IconSparkles, IconUser } from './Icons';
+import { IconArchive, IconBook, IconInstall, IconSliders, IconSparkles, IconUser } from './Icons';
 
 export type SaveIndicatorState =
   | { status: 'idle' }
@@ -15,6 +15,7 @@ interface TopBarProps {
   onOpenAdventure: () => void;
   onOpenSheet: () => void;
   onOpenSettings: () => void;
+  onOpenCampaign: () => void;
   canInstall: boolean;
   onInstall: () => void;
   showPanels: boolean;
@@ -48,6 +49,7 @@ export function TopBar({
   onOpenAdventure,
   onOpenSheet,
   onOpenSettings,
+  onOpenCampaign,
   canInstall,
   onInstall,
   showPanels,
@@ -80,6 +82,18 @@ export function TopBar({
       </div>
 
       <div className="topbar-right">
+        <button
+          type="button"
+          className="topbar-campaign"
+          onClick={onOpenCampaign}
+          aria-haspopup="dialog"
+          aria-label="Campanha"
+          title="Campanha, exportar e importar backups"
+        >
+          <IconArchive aria-hidden="true" />
+          <span className="topbar-campaign-label">Campanha</span>
+        </button>
+
         {showPanels && saveLabel && (
           <div
             className={`save-status is-${saveIndicator.status}`}
