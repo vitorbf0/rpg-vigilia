@@ -704,12 +704,36 @@ async function run() {
     'validação do passo 1 exige nome',
   );
 
+  const chipsNomes = page
+    .getByRole('group', { name: 'Nomes sugeridos' })
+    .locator('.chip-suggestion:not(.chip-shuffle)');
+  const nomesIniciais = await chipsNomes.allTextContents();
   check(
-    await page.getByRole('button', { name: 'Aldric', exact: true }).isVisible(),
-    'sugestões locais incluem nomes de fantasia sem IA',
+    nomesIniciais.length === 6 && new Set(nomesIniciais).size === 6,
+    'sorteio local oferece 6 nomes de fantasia sem IA',
   );
-  await page.getByRole('button', { name: 'Bruna', exact: true }).click();
-  check((await page.locator('#character-name').inputValue()) === 'Bruna', 'chip de nome sugerido preenche o campo');
+  await page.getByRole('button', { name: 'Novos nomes' }).click();
+  const nomesNovos = await chipsNomes.allTextContents();
+  check(
+    nomesNovos.length === 6 && nomesNovos.join(',') !== nomesIniciais.join(','),
+    '“Novos nomes” sorteia outro conjunto de nomes',
+  );
+  check(
+    ((await page.getByRole('group', { name: 'Nomes sugeridos' }).locator('[role="status"]').innerText()) ?? '').startsWith(
+      'Novos nomes: ',
+    ),
+    'aria-live anuncia os novos nomes',
+  );
+  check(
+    (await page.locator('#character-name').inputValue()) === '',
+    'sortear nomes não preenche o campo sem clique',
+  );
+  await page.getByRole('button', { name: nomesNovos[0], exact: true }).click();
+  check(
+    (await page.locator('#character-name').inputValue()) === nomesNovos[0],
+    'chip de nome sugerido preenche o campo',
+  );
+  await page.locator('#character-name').fill('Bruna');
   await page.getByRole('button', { name: 'Continuar' }).click();
   check(await focusNoTexto(page, 'Como você se apresenta?'), 'foco vai para o título do passo 2');
 
@@ -727,24 +751,92 @@ async function run() {
     (await page.getByRole('button', { name: 'Interpretar aparência com IA' }).count()) === 0,
     'sem chave não oferece interpretação de aparência com IA',
   );
-  await page.locator('label.segmented-option', { hasText: 'Mulher' }).click();
-  await page.getByRole('button', { name: 'Usar sugestão: Cansado do porto' }).click();
   check(
-    (await page.locator('#character-appearance').inputValue()).startsWith('Olhos cinzentos'),
+    (await page.getByText('Detalhes que ajudam o Mestre a descrever você nas cenas. A aparência é opcional.').count()) === 0 &&
+      (await page.getByText('Escolha como prefere se apresentar; “Não informar” é válido.').count()) === 0 &&
+      (await page.getByText('Opcional. O que alguém nota primeiro ao ver você.').count()) === 0,
+    'textos de ajuda removidos do passo de descrição',
+  );
+  await page.locator('label.segmented-option', { hasText: 'Mulher' }).click();
+  const cardsAparencia = page
+    .getByRole('group', { name: 'Sugestões de aparência' })
+    .locator('.suggestion-card');
+  const aparenciasIniciais = await cardsAparencia.locator('.suggestion-card-text').allTextContents();
+  check(
+    aparenciasIniciais.length === 3 && new Set(aparenciasIniciais).size === 3,
+    'passo de descrição sorteia 3 sugestões de aparência',
+  );
+  await page.getByRole('button', { name: 'Outras sugestões de aparência' }).click();
+  const aparenciasNovas = await cardsAparencia.locator('.suggestion-card-text').allTextContents();
+  check(
+    aparenciasNovas.length === 3 && aparenciasNovas.join('|') !== aparenciasIniciais.join('|'),
+    '“Outras sugestões” sorteia novas aparências',
+  );
+  check(
+    ((await page.locator('.suggestion-actions [role="status"]').innerText()) ?? '').startsWith(
+      'Novas sugestões de aparência: ',
+    ),
+    'aria-live anuncia as novas sugestões de aparência',
+  );
+  check(
+    (await page.locator('#character-appearance').inputValue()) === '',
+    'sortear aparências não preenche o campo sem clique',
+  );
+  await cardsAparencia.first().click();
+  const aparenciaEscolhida = aparenciasNovas[0] ?? '';
+  check(
+    (await page.locator('#character-appearance').inputValue()) === aparenciaEscolhida,
     'sugestão de aparência preenche o campo',
   );
   await page.getByRole('button', { name: 'Continuar' }).click();
 
   // Passo 3 — origem e história
-  await page.getByRole('button', { name: 'Usar sugestão: Dívida no porto' }).click();
+  const cardsHistoria = page
+    .getByRole('group', { name: 'Sugestões de história' })
+    .locator('.suggestion-card');
+  const historiasIniciais = await cardsHistoria.locator('.suggestion-card-text').allTextContents();
+  check(
+    historiasIniciais.length === 3 &&
+      historiasIniciais.every((texto) => texto.includes('Bruna') && !texto.includes('{nome}')),
+    'sugestões de história sorteiam 3 opções e substituem {nome}',
+  );
+  await page.getByRole('button', { name: 'Outras sugestões de história' }).click();
+  const historiasNovas = await cardsHistoria.locator('.suggestion-card-text').allTextContents();
+  check(
+    historiasNovas.length === 3 &&
+      historiasNovas.join('|') !== historiasIniciais.join('|') &&
+      historiasNovas.every((texto) => texto.includes('Bruna') && !texto.includes('{nome}')),
+    '“Outras sugestões” sorteia novas histórias sem deixar {nome}',
+  );
+  check(
+    ((await page.locator('.suggestion-actions [role="status"]').innerText()) ?? '').startsWith(
+      'Novas sugestões de história: ',
+    ),
+    'aria-live anuncia as novas sugestões de história',
+  );
+  await cardsHistoria.first().click();
+  const historiaEscolhida = historiasNovas[0] ?? '';
   const historiaValor = await page.locator('#character-origin').inputValue();
   check(
-    historiaValor.startsWith('Bruna chegou ao Vale da Cinza') && !historiaValor.includes('{nome}'),
-    'sugestão de história substitui {nome}',
+    historiaValor === historiaEscolhida &&
+      historiaValor.includes('Bruna') &&
+      !historiaValor.includes('{nome}'),
+    'sugestão de história substitui {nome} e preenche o campo',
   );
   await page.getByRole('button', { name: 'Continuar' }).click();
 
   // Passo 4 — companheiro
+  const opcaoNenhum = await page.locator('label.segmented-option', { hasText: 'Nenhum' }).innerText();
+  check(
+    opcaoNenhum.trim() === 'Nenhum' && (await page.getByText(/lobo solitário/i).count()) === 0,
+    'opção “Nenhum” sem o complemento removido',
+  );
+  await page.locator('label.segmented-option', { hasText: 'Pessoa' }).click();
+  check(
+    (await page.locator('#companion-name').getAttribute('placeholder')) === 'Ex.: Maren, a escudeira' &&
+      (await page.getByText(/Tia Rosa/i).count()) === 0,
+    'exemplo de companheiro pessoa atualizado',
+  );
   await page.locator('label.segmented-option', { hasText: 'Animal' }).click();
   await page.locator('#companion-name').fill('Corvo');
   await page.locator('#companion-description').fill('Ave de asa marcada que pousa no ombro.');
@@ -772,11 +864,13 @@ async function run() {
     'classe personalizada sem chave mantém o fallback local',
   );
   check(
-    (await page.getByRole('button', { name: 'Interpretar classe com IA' }).count()) === 0,
-    'sem chave não oferece interpretação de classe com IA',
+    (await page.getByRole('button', { name: 'Interpretar classe com IA' }).count()) === 0 &&
+      (await page.getByRole('button', { name: 'Gerar classe', exact: true }).count()) === 0 &&
+      (await painelClasse.getByRole('button', { name: 'Criar classe' }).count()) === 1,
+    'sem chave, classe personalizada usa um único botão “Criar classe”',
   );
   await page.locator('#custom-class-text').fill('Uma ladina que vive nas sombras, usa arco e segue rastros');
-  await page.getByRole('button', { name: 'Gerar classe' }).click();
+  await painelClasse.getByRole('button', { name: 'Criar classe' }).click();
   const classeGerada = page.getByRole('region', { name: 'Classe personalizada gerada' });
   check(await classeGerada.getByText('Olho da Trilha').isVisible(), 'classe personalizada gera nome próprio');
   check(await classeGerada.getByText('Arco curto').isVisible(), 'classe local exibe armas iniciais narrativas');
@@ -807,19 +901,68 @@ async function run() {
   check(
     reviewText.includes('Bruna') &&
       reviewText.includes('Mulher') &&
-      reviewText.includes('Olhos cinzentos') &&
-      reviewText.includes('Bruna chegou ao Vale da Cinza') &&
+      reviewText.includes(aparenciaEscolhida) &&
+      reviewText.includes(historiaEscolhida) &&
       reviewText.includes('Animal: Corvo') &&
       reviewText.includes('Guerreiro'),
     'revisão resume nome, gênero, aparência, história, companheiro e classe',
   );
-  const atributosRevisao = await page
-    .locator('.attribute-select')
-    .evaluateAll((selects) => selects.map((select) => select.value));
+  const valoresAtributos = () =>
+    page.locator('.attribute-value').evaluateAll((nos) => nos.map((no) => Number(no.textContent)));
+  const valoresOrdenados = (valores) => [...valores].sort((a, b) => a - b).join(',');
+  const atributosAntes = await valoresAtributos();
   check(
-    atributosRevisao.length === 6 && [...atributosRevisao].sort().join(',') === '10,12,13,14,15,8',
+    atributosAntes.length === 6 && valoresOrdenados(atributosAntes) === '8,10,12,13,14,15',
     'revisão distribui o array padrão completo',
   );
+  check(
+    (await page.locator('.attribute-select').count()) === 0,
+    'revisão troca o seletor antigo por steppers −/+',
+  );
+  const linhasAtributos = await page.locator('.attribute-row').evaluateAll((linhas) =>
+    linhas.map((linha) => ({
+      nome: linha.querySelector('.attribute-name')?.textContent?.trim() ?? '',
+      valor: Number(linha.querySelector('.attribute-value')?.textContent),
+    })),
+  );
+  const linhaMaxima = linhasAtributos.find((linha) => linha.valor === 15);
+  const linhaMinima = linhasAtributos.find((linha) => linha.valor === 8);
+  const linhaAumentavel = linhasAtributos.find((linha) => linha.valor !== 15);
+  check(
+    linhaMaxima !== undefined &&
+      (await page.getByRole('button', { name: `Aumentar ${linhaMaxima.nome}` }).isDisabled()),
+    '“+” fica desabilitado no atributo com 15',
+  );
+  check(
+    linhaMinima !== undefined &&
+      (await page.getByRole('button', { name: `Diminuir ${linhaMinima.nome}` }).isDisabled()),
+    '“−” fica desabilitado no atributo com 8',
+  );
+  if (linhaAumentavel) {
+    await page.getByRole('button', { name: `Aumentar ${linhaAumentavel.nome}` }).click();
+    const atributosDepois = await valoresAtributos();
+    const anuncioAtributos = await reviewRegion.locator('[role="status"]').innerText();
+    check(
+      valoresOrdenados(atributosDepois) === '8,10,12,13,14,15' &&
+        atributosDepois.join(',') !== atributosAntes.join(','),
+      '“+” permuta o valor com o vizinho no array padrão',
+    );
+    check(
+      anuncioAtributos.includes(`${linhaAumentavel.nome}:`) && anuncioAtributos.includes('→'),
+      'aria-live anuncia a permuta de atributos',
+    );
+    check(
+      (await reviewRegion.getByText('Ajuste manual ativo').count()) > 0,
+      'revisão indica ajuste manual ativo',
+    );
+    await reviewRegion.getByRole('button', { name: 'Restaurar automática' }).click();
+    const atributosRestaurados = await valoresAtributos();
+    check(
+      (await reviewRegion.getByText('Distribuição automática').count()) > 0 &&
+        valoresOrdenados(atributosRestaurados) === '8,10,12,13,14,15',
+      '“Restaurar automática” volta à distribuição padrão',
+    );
+  }
   const desktopPreview = page.getByRole('complementary', { name: 'Prévia da ficha' });
   check((await desktopPreview.innerText()).includes('Guerreiro · Nível 1'), 'prévia ao vivo atualiza a classe');
   check((await desktopPreview.innerText()).includes('Corvo'), 'prévia ao vivo exibe o companheiro');
@@ -829,6 +972,11 @@ async function run() {
 
   await page.getByRole('button', { name: 'Usar Viajante (Batedor)' }).click();
   check(await page.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).isVisible(), 'atalho Viajante inicia a aventura');
+  // O contador de dados também registrou os sorteios locais da criação (mesma fonte
+  // criptográfica); zera aqui para medir apenas rolagens do Ruleset na mesa.
+  await page.evaluate(() => {
+    window.__vigiliaRolagens = 0;
+  });
 
   // 1. Estado inicial da mesa (personagem Viajante criado, sem chave)
   check(await page.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).isVisible(), 'título da cena de abertura visível');
@@ -924,7 +1072,7 @@ async function run() {
   await settleFonts(page);
   await screenshot(page, '04b-desktop-proposta-rolagem.png');
 
-  // Clique do jogador: revelação em 3 estágios antes de qualquer chamada de desfecho
+  // Clique do jogador: revelação em 4 estágios antes de qualquer chamada de desfecho
   await observarRolagem(page);
   const chamadasAntesDaRolagem1 = gemini.calls.total;
   await botaoRolar1.click();
@@ -954,11 +1102,34 @@ async function run() {
   check(focoNoCartao, 'foco vai para o cartão de rolagem');
   await page.locator('.roll-card[data-roll-state="resultado"][data-reveal-stage="fim"]').waitFor({ timeout: 5000 });
   const observacao1 = await encerrarObservacaoRolagem(page);
-  check(observacao1.estagios.join(',') === 'dado,modificador,veredito,fim', `revelação percorreu os 3 estágios (${observacao1.estagios.join(' → ')})`);
+  check(
+    observacao1.estagios.join(',') === 'dado,modificador,total,veredito,fim',
+    `revelação percorreu os 4 estágios (${observacao1.estagios.join(' → ')})`,
+  );
   check(observacao1.viuPular, 'controle Pular animação montado durante a revelação');
   check(observacao1.viuDadoRolando, 'dado ciclando no estágio inicial');
-  check(await cartaoRolagem1.getByText('Sucesso', { exact: true }).isVisible(), 'veredito com texto e ícone aparece no fim da revelação');
+  check(
+    (await cartaoRolagem1.locator('.roll-verdict').innerText()).trim() === 'Sucesso',
+    'veredito com texto e ícone aparece no fim da revelação',
+  );
+  check(
+    (await cartaoRolagem1.locator('.roll-verdict').innerText()).trim() !== '' &&
+      (await cartaoRolagem1.locator('.roll-verdict svg').count()) === 1,
+    'veredito mantém ícone além do texto (sem depender só de cor)',
+  );
   check(((await cartaoRolagem1.locator('.roll-summary').textContent()) ?? '').includes('total 14 — Sucesso.'), 'resumo mecânico exibido ao fim da revelação');
+  check(
+    (await cartaoRolagem1.locator('.roll-equation').innerText()).trim() === '10 + 4 = 14',
+    'conta visível exibe dado + bônus = total ao fim da revelação',
+  );
+  check(
+    (await cartaoRolagem1.locator('.roll-margin').innerText()).trim() === 'CD 13 · margem +1',
+    'margem do total contra a CD exibida ao fim da revelação',
+  );
+  check(
+    await cartaoRolagem1.getByText('Por pouco! Passou raspando.').isVisible(),
+    'veredito traz frase determinística para margem apertada',
+  );
   check(
     (await cartaoRolagem1.locator('.roll-fact', { hasText: 'Modificador' }).innerText()).includes('+2'),
     'modificador exibido ao fim da revelação',
@@ -998,6 +1169,11 @@ async function run() {
   );
   check(await primeiroCartao.getByText('Sucesso', { exact: true }).isVisible(), 'veredito de sucesso exibido com texto');
   check(await primeiroCartao.getByText(/total 14 — Sucesso\./).isVisible(), 'resumo mecânico determinístico do Ruleset exibido');
+  check(
+    (await primeiroCartao.locator('.roll-equation').innerText()).trim() === '10 + 4 = 14' &&
+      (await primeiroCartao.locator('.roll-margin').innerText()).trim() === 'CD 13 · margem +1',
+    'conta e margem persistem no cartão após o desfecho',
+  );
   check((await page.locator('.roll-card').getByText(/A rolagem entra na Fase 1B/).count()) === 0, 'nota provisória da Fase 1A removida');
   check(await page.getByText('Sugestões do Mestre').isVisible(), 'sugestões atualizadas após resposta');
   check((await page.locator('.suggestions .suggestion').count()) === 3, 'três sugestões do Mestre');
@@ -1461,8 +1637,16 @@ async function run() {
     'criação com chave configurada abre normalmente',
   );
 
-  await aiPage.getByRole('button', { name: 'Helena', exact: true }).click();
-  check((await aiPage.locator('#character-name').inputValue()) === 'Helena', 'nome sugerido localmente preenche o campo');
+  const chipsNomesIA = aiPage
+    .getByRole('group', { name: 'Nomes sugeridos' })
+    .locator('.chip-suggestion:not(.chip-shuffle)');
+  const primeiroNomeIA = (await chipsNomesIA.first().innerText()).trim();
+  await chipsNomesIA.first().click();
+  check(
+    (await aiPage.locator('#character-name').inputValue()) === primeiroNomeIA,
+    'nome sugerido localmente preenche o campo',
+  );
+  await aiPage.locator('#character-name').fill('Helena');
   await aiPage.getByRole('button', { name: 'Continuar' }).click();
 
   const aparenciaIA = aiPage.locator('#character-appearance');
@@ -1520,8 +1704,14 @@ async function run() {
   await aiPage.getByRole('button', { name: 'Continuar' }).click();
 
   await aiPage.getByRole('button', { name: 'Crie a sua' }).click();
+  const painelClasseIA = aiPage.locator('.custom-class-panel');
+  check(
+    (await painelClasseIA.getByRole('button', { name: 'Criar classe' }).count()) === 1 &&
+      (await aiPage.getByRole('button', { name: 'Interpretar classe com IA' }).count()) === 0,
+    'com IA disponível, classe personalizada mantém o botão único “Criar classe”',
+  );
   await aiPage.locator('#custom-class-text').fill('arqueiro com poderes mágicos');
-  await aiPage.getByRole('button', { name: 'Interpretar classe com IA' }).click();
+  await painelClasseIA.getByRole('button', { name: 'Criar classe' }).click();
   const propostaClasse = aiPage.getByRole('region', { name: 'Proposta de classe da IA' });
   await propostaClasse.waitFor({ state: 'visible' });
   const textoPropostaClasse = await propostaClasse.innerText();
@@ -1546,6 +1736,10 @@ async function run() {
     (await previewIA.innerText()).includes('Classe a escolher') &&
       (await aiPage.getByRole('region', { name: 'Classe personalizada gerada' }).count()) === 0,
     'proposta de classe não altera a ficha antes da confirmação',
+  );
+  check(
+    (await aiPage.getByRole('button', { name: 'Gerar de novo' }).count()) === 0,
+    'proposta da IA não oferece regeneração local “Gerar de novo”',
   );
   await noHorizontalOverflow(aiPage, 'desktop criação IA');
   await settleFonts(aiPage);
@@ -1630,9 +1824,16 @@ async function run() {
     (await aiPage.getByRole('button', { name: 'Interpretar aparência com IA' }).count()) === 0,
     'offline não oferece interpretação de aparência com IA',
   );
-  await aiPage.getByRole('button', { name: 'Usar sugestão: Cansado do porto' }).click();
+  const cardsAparenciaOffline = aiPage
+    .getByRole('group', { name: 'Sugestões de aparência' })
+    .locator('.suggestion-card');
+  const aparenciaOffline = (
+    await cardsAparenciaOffline.first().locator('.suggestion-card-text').innerText()
+  ).trim();
+  await cardsAparenciaOffline.first().click();
   check(
-    (await aiPage.locator('#character-appearance').inputValue()).startsWith('Olhos cinzentos'),
+    aparenciaOffline.length > 0 &&
+      (await aiPage.locator('#character-appearance').inputValue()) === aparenciaOffline,
     'sugestões locais continuam funcionando offline',
   );
   await aiContext.setOffline(false);
