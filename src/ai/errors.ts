@@ -1,16 +1,19 @@
-export type AIErrorCode =
-  | 'missing_key'
-  | 'invalid_key'
-  | 'model_not_found'
-  | 'rate_limit'
-  | 'content_blocked'
-  | 'bad_request'
-  | 'provider_unavailable'
-  | 'network'
-  | 'timeout'
-  | 'empty_response'
-  | 'invalid_response'
-  | 'unknown';
+export const AI_ERROR_CODES = [
+  'missing_key',
+  'invalid_key',
+  'model_not_found',
+  'rate_limit',
+  'content_blocked',
+  'bad_request',
+  'provider_unavailable',
+  'network',
+  'timeout',
+  'empty_response',
+  'invalid_response',
+  'unknown',
+] as const;
+
+export type AIErrorCode = (typeof AI_ERROR_CODES)[number];
 
 export interface AIRequestErrorOptions {
   hint?: string;

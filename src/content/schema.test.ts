@@ -8,6 +8,7 @@ import {
   expansionManifestSchema,
   worldBundleSchema,
 } from './schema';
+import { saveV1Fixture } from '../game/__fixtures__/saveFixture';
 import { campaignSaveSchema } from '../game/schema';
 
 function assertUnique(ids: string[]): void {
@@ -145,42 +146,13 @@ describe('contratos de conteúdo', () => {
   });
 });
 
-describe('contrato inicial de save', () => {
-  it('aceita uma partida com snapshot de conteúdo e ruleset versionado', () => {
-    const bundle = worldBundleSchema.parse(placeholderWorldBundle);
-    const adventure = bundle.aventuras[0];
-    if (!adventure) {
-      throw new Error('Aventura placeholder ausente.');
-    }
-
-    const now = new Date().toISOString();
-    const save = campaignSaveSchema.parse({
-      schemaVersion: 1,
-      id: 'partida-de-teste-0001',
-      criadaEm: now,
-      atualizadaEm: now,
-      ruleset: { id: 'd20-medio', versao: '0.1.0' },
-      conteudo: {
-        mundo: { id: bundle.mundo.manifesto.id, versao: bundle.mundo.manifesto.versao },
-        aventura: { id: adventure.id, versao: adventure.versao },
-        expansoes: [],
-        conteudo: { mundo: bundle.mundo, aventura: adventure, expansoes: [] },
-      },
-      estado: { localAtualId: 'taberna-corvo-torto', flags: {} },
-      transcricao: [
-        { id: 'm1', autor: 'mestre', criadoEm: now, texto: 'A chuva bate no telhado.' },
-        {
-          id: 'j1',
-          autor: 'jogador',
-          criadoEm: now,
-          texto: 'Pergunto a Odila sobre a mina.',
-          resultado: null,
-        },
-      ],
-      resumo: null,
-    });
+describe('contrato de save v1 com snapshot de conteúdo', () => {
+  it('aceita a fixture v1 com snapshot completo e ruleset versionado', () => {
+    const save = campaignSaveSchema.parse(saveV1Fixture);
 
     expect(save.conteudo.mundo.id).toBe('vale-da-cinza');
+    expect(save.conteudo.conteudo.mundo.manifesto.versao).toBe('0.2.2');
+    expect(save.conteudo.conteudo.aventura.id).toBe('o-dizimo-de-cinza');
     expect(save.ruleset.id).toBe('d20-medio');
     expect(save.transcricao).toHaveLength(2);
   });
