@@ -1,17 +1,20 @@
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
 
 /**
- * Teste de fumaça das Fases 1A/1B com o app de produção (vite preview) e um
+ * Teste de fumaça das Fases 1A/1B/1C com o app de produção (vite preview) e um
  * Gemini simulado via interceptação de rede do Playwright. Cobre criação de
  * personagem (manual e atalho Viajante), abertura, ficha viva, relações e o
  * turno completo (leitura → Ruleset → desfecho): turno sem teste, teste
  * resolvido com dados determinísticos, reparo de formato por etapa, 429 no
- * desfecho com retry sem rolar de novo e modo econômico persistido. Não usa
- * chave real nem valida CORS/cota do provedor de verdade — isso é feito
+ * desfecho com retry sem rolar de novo, modo econômico persistido e, na Fase
+ * 1C, autosave, reload/retomada sem chamada automática de IA, reload após
+ * falha na etapa 2 sem rerolar, exportar/importar backup (sem a chave),
+ * rejeição de arquivo adulterado e retomada offline pelo service worker. Não
+ * usa chave real nem valida CORS/cota do provedor de verdade — isso é feito
  * manualmente com uma chave legítima pelo botão "Testar conexão".
  */
 
@@ -1015,7 +1018,19 @@ async function run() {
   await dialog.getByRole('button', { name: 'Testar conexão' }).click();
   await dialog.getByText('A chave foi recusada pelo Google Gemini.').waitFor({ timeout: 10_000 });
   check(await dialog.getByText('Detalhes técnicos').isVisible(), 'erro de chave inválida exibe detalhes técnicos');
-  check((await page.evaluate(() => localStorage.length)) === 0, 'nada é gravado em localStorage durante o teste');
+  const localStorageAposViajante = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+  check(
+    Object.keys(localStorageAposViajante).join(',') === 'vigilia.save.active.v1',
+    'save da campanha fica isolado em vigilia.save.active.v1',
+  );
+  check(
+    JSON.parse(localStorageAposViajante['vigilia.save.active.v1'] ?? '{}')?.estado?.personagem?.nome === 'Viajante',
+    'criação do Viajante grava o save v1 com o personagem',
+  );
+  check(
+    !JSON.stringify(localStorageAposViajante).includes('chave-invalida-teste'),
+    'teste com chave inválida não grava a chave em localStorage',
+  );
 
   // 5. Trocar para OpenRouter e voltar limpa o formulário
   await dialog.locator('label.provider-card', { hasText: 'OpenRouter' }).click();
@@ -1179,10 +1194,22 @@ async function run() {
   check((await page.locator('.suggestions .suggestion').count()) === 3, 'três sugestões do Mestre');
   check(await page.getByRole('button', { name: /Pergunto a Odila o que há na sala dos fundos/ }).isVisible(), 'sugestões vêm do desfecho');
   check(await page.locator('.setup-card').count() === 0, 'cartão de configuração some após configurar');
-  check(await page.locator('.phase-card').getByText('Fase 1B').isVisible(), 'cartão de fase atualizado para Fase 1B');
-  check(await page.locator('.phase-checks li[data-done="true"]').count() === 4, 'checklist da Fase 1B completo');
-  check((await page.evaluate(() => sessionStorage.length)) > 0, 'chave mantida apenas na sessão por padrão');
-  check((await page.evaluate(() => localStorage.length)) === 0, 'chave não vai para localStorage sem marcar “lembrar”');
+  check(await page.locator('.phase-card').getByText('Fase 1C').isVisible(), 'cartão de fase atualizado para Fase 1C');
+  check(await page.locator('.phase-checks li[data-done="true"]').count() === 5, 'checklist da Fase 1C completo');
+  check(
+    ((await page.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) ?? '').includes('AIza-chave-ficticia-de-teste'),
+    'chave mantida apenas na sessão por padrão',
+  );
+  const localStorageAposTurno = await page.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+  check(
+    !JSON.stringify(localStorageAposTurno).includes('AIza-chave-ficticia-de-teste') &&
+      Object.keys(localStorageAposTurno).every((chave) => !chave.startsWith('vigilia.ai.')),
+    'chave não vai para localStorage sem marcar “lembrar”',
+  );
+  check(
+    JSON.parse(localStorageAposTurno['vigilia.save.active.v1'] ?? '{}')?.transcricao?.length === 1,
+    'turno concluído fica salvo no save ativo',
+  );
   check((await rolagensFeitas()) === 1, 'turno com teste rolou exatamente um dado');
   check((await page.locator('.sr-only[role="status"]').textContent()) === 'Desfecho narrado pelo Mestre.', 'aria-live anuncia o turno concluído sem duplicar a narração');
   const prosaDecisao1 = await page.locator('.master-prose').first().locator('p').allTextContents();
@@ -1808,7 +1835,22 @@ async function run() {
 
   // Voltar à criação mantendo a chave e simular falta de conexão.
   await fichaIA.getByRole('button', { name: 'Criar outro personagem' }).click();
+  const confirmarNova = aiPage.getByRole('dialog', { name: 'Campanha e backups' });
+  await confirmarNova.waitFor({ state: 'visible' });
+  check(
+    (await confirmarNova.innerText()).includes('substitui a campanha salva') &&
+      (await confirmarNova.getByRole('button', { name: 'Exportar backup antes' }).isVisible()),
+    'nova campanha com progresso salvo exige confirmação e oferece exportar antes',
+  );
+  await confirmarNova.getByRole('button', { name: 'Iniciar nova campanha' }).click();
   await aiPage.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }).waitFor({ state: 'visible' });
+  check(
+    (await aiPage.evaluate(() => localStorage.getItem('vigilia.save.active.v1'))) === null &&
+      ((await aiPage.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) ?? '').includes(
+        'AIza-chave-ficticia-de-teste',
+      ),
+    'nova campanha confirmada limpa o save ativo e mantém a chave na sessão',
+  );
   await aiContext.setOffline(true);
   check(
     await estaVisivel(aiPage.getByText(/Você está offline\. A criação continua disponível/)),
@@ -1840,7 +1882,417 @@ async function run() {
   check(aiErrors.length === 0, `sem erros na criação com IA (${aiErrors.join(' | ') || 'nenhum'})`);
   await aiContext.close();
 
-  // 14. Sem erros de console/página
+  // 14. Persistência e retomada (Fase 1C): save, reload, retry sem rerolar,
+  // exportar/importar, arquivo adulterado e retomada offline.
+  const saveContext = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    locale: 'pt-BR',
+    colorScheme: 'dark',
+    reducedMotion: 'no-preference',
+  });
+  await saveContext.addInitScript(() => {
+    const original = Crypto.prototype.getRandomValues;
+    window.__vigiliaRolagens = 0;
+    Crypto.prototype.getRandomValues = function (array) {
+      if (array instanceof Uint32Array && array.length === 1) {
+        window.__vigiliaRolagens += 1;
+        array[0] = 9;
+        return array;
+      }
+      return original.call(this, array);
+    };
+  });
+  const savePage = await saveContext.newPage();
+  const saveErrors = [];
+  savePage.on('pageerror', (error) => saveErrors.push(error.message));
+  savePage.on('console', (message) => {
+    if (message.type() === 'error') {
+      const text = message.text();
+      // O 429 do desfecho é provocado de propósito neste cenário.
+      if (!text.includes('status of 429')) {
+        saveErrors.push(text);
+      }
+    }
+  });
+  const saveGemini = createGeminiMock();
+  await saveContext.route('https://generativelanguage.googleapis.com/**', saveGemini.handler);
+  await savePage.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await savePage.getByRole('button', { name: 'Usar Viajante (Batedor)' }).click();
+  await savePage.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+
+  const lerSaveLocal = () =>
+    savePage.evaluate(() => {
+      const bruto = localStorage.getItem('vigilia.save.active.v1');
+      return bruto ? JSON.parse(bruto) : null;
+    });
+
+  const saveInicial = await lerSaveLocal();
+  check(
+    saveInicial?.schemaVersion === 1 &&
+      saveInicial?.estado?.personagem?.nome === 'Viajante' &&
+      saveInicial?.transcricao?.length === 0 &&
+      saveInicial?.ruleset?.id === 'd20-medio' &&
+      saveInicial?.conteudo?.conteudo?.mundo?.manifesto?.titulo === 'Vale da Cinza',
+    'criar personagem grava save v1 com snapshot, ruleset e personagem',
+  );
+  check(
+    (await savePage.evaluate(() => localStorage.length)) === 1,
+    'save ativo fica isolado em vigilia.save.active.v1',
+  );
+
+  // Configura a chave só na sessão (sem “lembrar”) e joga um turno completo.
+  await savePage.getByRole('button', { name: 'Configurar o Mestre de IA' }).click();
+  const settingsSaveDialog = savePage.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+  await settingsSaveDialog.waitFor({ state: 'visible' });
+  await savePage.locator('#api-key').fill('AIza-chave-ficticia-de-teste');
+  await settingsSaveDialog.getByRole('button', { name: 'Salvar e usar' }).click();
+  await settingsSaveDialog.waitFor({ state: 'detached' });
+
+  await savePage.locator('.suggestions .suggestion').first().click();
+  const botaoSave1 = await waitForProposal(savePage, 'Percepção', 13);
+  await botaoSave1.click();
+  const pularSave1 = savePage.getByRole('button', { name: 'Pular animação' });
+  await pularSave1.waitFor({ state: 'visible', timeout: 2500 });
+  await pularSave1.click();
+  await waitForProse(savePage, 'Você acompanha o gesto de Odila');
+  check((await savePage.locator('.turn').count()) === 1, 'primeiro turno concluído na campanha salva');
+
+  const saveAposTurno = await lerSaveLocal();
+  const turnoCompletoSalvo = saveAposTurno?.transcricao?.[0];
+  check(
+    saveAposTurno?.transcricao?.length === 1 &&
+      turnoCompletoSalvo?.phase === 'completa' &&
+      turnoCompletoSalvo?.resolution?.total === 14 &&
+      turnoCompletoSalvo?.outcome?.narracao?.includes('Você acompanha o gesto de Odila') &&
+      saveAposTurno?.estado?.localAtualId === 'taberna-corvo-torto',
+    'autosave grava o turno completo com rolagem, desfecho e estado',
+  );
+  check(
+    (await savePage.locator('.save-status').innerText()).startsWith('Salvo às'),
+    'indicador de autosave exibe “Salvo às”',
+  );
+  const localStorageDoSave = await savePage.evaluate(() => Object.fromEntries(Object.entries(localStorage)));
+  check(
+    !JSON.stringify(localStorageDoSave).includes('AIza-chave-ficticia-de-teste') &&
+      Object.keys(localStorageDoSave).every((chave) => !chave.startsWith('vigilia.ai.')),
+    'chave de IA não é gravada no localStorage',
+  );
+  check(
+    ((await savePage.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) ?? '').includes(
+      'AIza-chave-ficticia-de-teste',
+    ),
+    'chave de IA fica somente no keyStore da sessão',
+  );
+
+  // Reload com save válido → retomada sem chamada automática de IA.
+  const chamadasAntesDoReload = saveGemini.calls.total;
+  await savePage.reload({ waitUntil: 'networkidle' });
+  await savePage.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+  check(
+    (await savePage.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }).count()) === 0,
+    'reload com save válido retoma direto a campanha sem abrir a criação',
+  );
+  check(
+    (await savePage.locator('.turn').count()) === 1 &&
+      (await savePage.locator('.player-action').first().innerText()).includes('quem está pagando') &&
+      (await savePage.locator('.master-prose').last().innerText()).includes('Você acompanha o gesto de Odila'),
+    'reload restaura a crônica com ação e desfecho do turno',
+  );
+  const sheetRetomada = savePage.getByRole('complementary', { name: 'Ficha e relações' });
+  check(
+    (await sheetRetomada.getByRole('heading', { name: 'Viajante' }).isVisible()) &&
+      (await sheetRetomada.getByRole('group', { name: 'Estatísticas vitais' }).innerText()).includes('21/21'),
+    'reload restaura a ficha viva e as estatísticas',
+  );
+  check(
+    (await savePage.locator('.save-status').innerText()).startsWith('Salvo às'),
+    'retomada exibe o horário do último save',
+  );
+  check(saveGemini.calls.total === chamadasAntesDoReload, 'retomada não chama a IA automaticamente');
+
+  // Falha na etapa 2 (429) → save guarda a rolagem → reload → retry não rerola.
+  await savePage.locator('#action-input').fill('Peço a lista de nomes, mesmo sem saber da cota.');
+  await savePage.locator('.send-button').click();
+  await waitForProse(savePage, 'Lista de nomes?');
+  const botaoCotaSalvo = await waitForProposal(savePage, 'Persuasão', 13);
+  await botaoCotaSalvo.click();
+  const pularCotaSalvo = savePage.getByRole('button', { name: 'Pular animação' });
+  await pularCotaSalvo.waitFor({ state: 'visible', timeout: 2500 });
+  await pularCotaSalvo.click();
+  await savePage.locator('.turn-error[role="alert"]').waitFor({ timeout: 10_000 });
+  check(
+    (await savePage.evaluate(() => window.__vigiliaRolagens ?? 0)) === 1,
+    'falha na etapa 2 ocorreu após exatamente uma rolagem',
+  );
+  const saveComErro = await lerSaveLocal();
+  const turnoComErro = saveComErro?.transcricao?.[1];
+  check(
+    turnoComErro?.phase === 'erro' &&
+      turnoComErro?.error?.etapa === 'desfecho' &&
+      turnoComErro?.resolution?.total === 9 &&
+      turnoComErro?.resolution?.sucesso === false,
+    'save guarda a falha da etapa 2 com a rolagem já resolvida',
+  );
+
+  await savePage.reload({ waitUntil: 'networkidle' });
+  await savePage.locator('.turn-error[role="alert"]').waitFor({ state: 'visible' });
+  check(
+    (await savePage.locator('.turn-error').innerText()).includes('O limite gratuito do Google Gemini foi atingido.') &&
+      (await savePage.locator('.roll-card').last().getByText(/total 9 — Falha\./).isVisible()),
+    'reload mantém o erro da etapa 2 e o resultado mecânico rolado',
+  );
+  check(
+    (await savePage.evaluate(() => window.__vigiliaRolagens ?? 0)) === 0,
+    'reload não dispara rolagem automática',
+  );
+  const chamadasAntesDoRetrySalvo = saveGemini.calls.total;
+  const decisoesAntesDoRetrySalvo = saveGemini.calls.decisions;
+  const desfechosAntesDoRetrySalvo = saveGemini.calls.outcomes;
+  await savePage.locator('.turn-error').getByRole('button', { name: 'Tentar novamente' }).click();
+  await waitForProse(savePage, 'Odila solta o pano sobre o balcão e não responde');
+  check(
+    (await savePage.evaluate(() => window.__vigiliaRolagens ?? 0)) === 0,
+    'retomar após reload refaz o desfecho sem rolar de novo',
+  );
+  check(
+    saveGemini.calls.decisions === decisoesAntesDoRetrySalvo &&
+      saveGemini.calls.outcomes === desfechosAntesDoRetrySalvo + 1 &&
+      saveGemini.calls.total === chamadasAntesDoRetrySalvo + 1,
+    'retry após reload chama somente a etapa de desfecho',
+  );
+  check(
+    (await savePage.locator('.turn').count()) === 2 && (await savePage.locator('.turn-error').count()) === 0,
+    'segundo turno concluído após reload e retry',
+  );
+  await savePage
+    .waitForFunction(
+      () => {
+        const bruto = localStorage.getItem('vigilia.save.active.v1');
+        if (!bruto) {
+          return false;
+        }
+        return JSON.parse(bruto)?.transcricao?.[1]?.phase === 'completa';
+      },
+      null,
+      { timeout: 3000 },
+    )
+    .catch(() => {});
+  const saveAposRetry = await lerSaveLocal();
+  check(
+    saveAposRetry?.transcricao?.[1]?.phase === 'completa' &&
+      saveAposRetry?.transcricao?.[1]?.resolution?.total === 9,
+    'autosave grava o turno retomado como completo mantendo o mesmo total',
+  );
+
+  // Exportar backup (download real) → conferir arquivo sem chave → limpar storage → importar.
+  await savePage.getByRole('button', { name: 'Campanha' }).click();
+  const campaignDialogSave = savePage.getByRole('dialog', { name: 'Campanha e backups' });
+  await campaignDialogSave.waitFor({ state: 'visible' });
+  const painelCampanhaTexto = await campaignDialogSave.innerText();
+  check(
+    painelCampanhaTexto.includes('Viajante') &&
+      painelCampanhaTexto.includes('Vale da Cinza') &&
+      painelCampanhaTexto.includes('O Dízimo de Cinza'),
+    'painel de campanha resume personagem, mundo e aventura',
+  );
+  await settleFonts(savePage);
+  await screenshot(savePage, '17-desktop-campanha.png');
+  const [downloadBackup] = await Promise.all([
+    savePage.waitForEvent('download'),
+    campaignDialogSave.getByRole('button', { name: 'Exportar backup' }).click(),
+  ]);
+  const nomeBackup = downloadBackup.suggestedFilename();
+  const caminhoBackup = await downloadBackup.path();
+  const textoBackup = readFileSync(caminhoBackup, 'utf8');
+  const backup = JSON.parse(textoBackup);
+  const dataBackup = String(saveAposRetry?.atualizadaEm ?? backup.atualizadaEm ?? '').slice(0, 10);
+  check(
+    /^vigilia-partida-[0-9a-f-]+-\d{4}-\d{2}-\d{2}\.json$/.test(nomeBackup) &&
+      nomeBackup === `vigilia-${backup.id}-${dataBackup}.json`,
+    `download do backup usa o nome vigilia-<id>-<AAAA-MM-DD>.json (${nomeBackup})`,
+  );
+  check(
+    backup.schemaVersion === 1 &&
+      backup.id === saveAposRetry?.id &&
+      backup.estado?.personagem?.nome === 'Viajante' &&
+      backup.transcricao?.length === 2 &&
+      backup.conteudo?.conteudo?.mundo?.manifesto?.titulo === 'Vale da Cinza' &&
+      backup.ruleset?.id === 'd20-medio',
+    'backup exportado contém schemaVersion, snapshot, estado e transcrição',
+  );
+  check(
+    !textoBackup.includes('AIza-chave-ficticia-de-teste') &&
+      !textoBackup.includes('apiKey') &&
+      !textoBackup.includes('vigilia.ai.session.v1') &&
+      !textoBackup.includes('vigilia.prefs.v1'),
+    'backup não inclui a chave de IA nem configurações do app',
+  );
+  check(
+    await campaignDialogSave.getByRole('status').getByText(/Backup exportado/).isVisible(),
+    'painel confirma exportação do backup',
+  );
+
+  await savePage.keyboard.press('Escape');
+  await campaignDialogSave.waitFor({ state: 'detached' });
+  await savePage.evaluate(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  await savePage.reload({ waitUntil: 'networkidle' });
+  await savePage.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }).waitFor({ state: 'visible' });
+  check(
+    (await savePage.evaluate(() => localStorage.getItem('vigilia.save.active.v1'))) === null &&
+      (await savePage.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).count()) === 0,
+    'storage limpo sem save válido abre a criação de personagem',
+  );
+
+  await savePage.getByRole('button', { name: 'Campanha' }).click();
+  const importDialogSave = savePage.getByRole('dialog', { name: 'Campanha e backups' });
+  await importDialogSave.waitFor({ state: 'visible' });
+  check(
+    (await importDialogSave.innerText()).includes('Nenhuma campanha ativa neste navegador'),
+    'painel sem save oferece importar backup',
+  );
+  await importDialogSave.getByLabel('Escolher arquivo de backup').setInputFiles({
+    name: nomeBackup,
+    mimeType: 'application/json',
+    buffer: Buffer.from(textoBackup, 'utf8'),
+  });
+  await importDialogSave.getByRole('heading', { name: 'Confirmar importação' }).waitFor({ state: 'visible' });
+  const previaImportacao = await importDialogSave.innerText();
+  check(
+    previaImportacao.includes('Viajante') &&
+      previaImportacao.includes('Vale da Cinza') &&
+      previaImportacao.includes('O Dízimo de Cinza') &&
+      previaImportacao.includes('Confirmar importação'),
+    'importação mostra resumo (personagem, mundo, aventura) antes de confirmar',
+  );
+  check(
+    (await savePage.evaluate(() => localStorage.getItem('vigilia.save.active.v1'))) === null,
+    'prévia de importação não substitui a campanha antes da confirmação',
+  );
+  await settleFonts(savePage);
+  await screenshot(savePage, '18-desktop-importacao-previa.png');
+  await importDialogSave.getByRole('button', { name: 'Abrir campanha importada' }).click();
+  await importDialogSave.waitFor({ state: 'detached' });
+  await savePage.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+  check(
+    (await savePage.locator('.turn').count()) === 2 &&
+      (await savePage.locator('.player-action').first().innerText()).includes('quem está pagando') &&
+      (await savePage.locator('.master-prose').last().innerText()).includes('Odila solta o pano sobre o balcão'),
+    'campanha importada restaura a crônica com os dois turnos',
+  );
+  check(
+    (await savePage
+      .getByRole('complementary', { name: 'Ficha e relações' })
+      .getByRole('heading', { name: 'Viajante' })
+      .isVisible()),
+    'campanha importada restaura a ficha viva',
+  );
+  check(
+    (await savePage.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) === null &&
+      (await savePage.getByRole('button', { name: 'Configurar o Mestre de IA' }).isVisible()),
+    'importação não restaura nem embute a chave de IA',
+  );
+  const saveImportado = await lerSaveLocal();
+  check(
+    saveImportado?.id === backup.id && saveImportado?.transcricao?.length === 2,
+    'importação grava o save restaurado como campanha ativa',
+  );
+
+  // Arquivo adulterado, corrompido, versão futura e ruleset incompatível são rejeitados sem tocar a campanha.
+  const idAntesDosArquivosRuins = saveImportado?.id;
+  await savePage.getByRole('button', { name: 'Campanha' }).click();
+  const tamperDialogSave = savePage.getByRole('dialog', { name: 'Campanha e backups' });
+  await tamperDialogSave.waitFor({ state: 'visible' });
+  const uploadBackup = (nome, conteudo) =>
+    tamperDialogSave.getByLabel('Escolher arquivo de backup').setInputFiles({
+      name: nome,
+      mimeType: 'application/json',
+      buffer: Buffer.from(conteudo, 'utf8'),
+    });
+  const alertaImportacao = () => tamperDialogSave.getByRole('alert');
+
+  await uploadBackup('adulterado.json', '{"schemaVersion":1,"id":"campanha-adulterada"}');
+  const alertaAdulterado = alertaImportacao().filter({ hasText: 'O save contém dados inválidos ou incompletos.' });
+  await alertaAdulterado.waitFor({ state: 'visible' });
+  check(
+    (await alertaAdulterado.innerText()).includes('O save contém dados inválidos ou incompletos.'),
+    'arquivo adulterado é rejeitado com mensagem de dados inválidos',
+  );
+
+  await uploadBackup('corrompido.json', '{isto não é json');
+  const alertaCorrompido = alertaImportacao().filter({ hasText: 'O conteúdo não contém um JSON válido.' });
+  await alertaCorrompido.waitFor({ state: 'visible' });
+  check(
+    (await alertaCorrompido.innerText()).includes('O conteúdo não contém um JSON válido.'),
+    'arquivo corrompido é rejeitado com mensagem de JSON inválido',
+  );
+
+  await uploadBackup('futuro.json', JSON.stringify({ ...backup, schemaVersion: 99 }));
+  const alertaFuturo = alertaImportacao().filter({ hasText: /versão mais nova do Vigília/ });
+  await alertaFuturo.waitFor({ state: 'visible' });
+  check(
+    /versão mais nova do Vigília/.test(await alertaFuturo.innerText()),
+    'arquivo de versão futura é rejeitado com orientação de atualizar o app',
+  );
+
+  await uploadBackup(
+    'incompativel.json',
+    JSON.stringify({ ...backup, ruleset: { id: 'outro-sistema', versao: '9.9.9' } }),
+  );
+  const alertaIncompativel = alertaImportacao().filter({ hasText: /conjunto de regras desconhecido/ });
+  await alertaIncompativel.waitFor({ state: 'visible' });
+  check(
+    /conjunto de regras desconhecido/.test(await alertaIncompativel.innerText()),
+    'ruleset desconhecido é rejeitado sem conserto silencioso',
+  );
+
+  check(
+    (await tamperDialogSave.getByRole('heading', { name: 'Confirmar importação' }).count()) === 0 &&
+      (await lerSaveLocal())?.id === idAntesDosArquivosRuins,
+    'arquivos rejeitados não alteram a campanha ativa',
+  );
+  await savePage.keyboard.press('Escape');
+  await tamperDialogSave.waitFor({ state: 'detached' });
+  check((await savePage.locator('.turn').count()) === 2, 'campanha ativa permanece intacta após as rejeições');
+
+  // Retomada offline: service worker ativo + cache servem o app; campanha e crônica seguem legíveis.
+  const swProntoSave = await savePage.evaluate(async () => {
+    if (!('serviceWorker' in navigator)) {
+      return false;
+    }
+    const registration = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise((resolve) => setTimeout(() => resolve(null), 8000)),
+    ]);
+    return Boolean(registration?.active);
+  });
+  check(swProntoSave, 'service worker ativo antes de simular a falta de conexão');
+  await saveContext.setOffline(true);
+  await savePage
+    .getByText(/Você está offline\. A crônica continua legível/)
+    .waitFor({ state: 'visible', timeout: 5000 });
+  await savePage.reload({ waitUntil: 'domcontentloaded' });
+  await savePage.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible', timeout: 10_000 });
+  check(
+    (await savePage.locator('.turn').count()) === 2 &&
+      (await savePage.locator('.master-prose').last().innerText()).includes('Odila solta o pano sobre o balcão'),
+    'retomada offline restaura a campanha salva a partir do cache do service worker',
+  );
+  check(
+    await estaVisivel(savePage.getByText(/Você está offline\. A crônica continua legível/)),
+    'retomada offline mantém o aviso de conexão e a crônica legível',
+  );
+  await screenshot(savePage, '19-desktop-retomada-offline.png');
+  await saveContext.setOffline(false);
+  await savePage.locator('.offline-banner').waitFor({ state: 'detached', timeout: 5000 });
+  check((await savePage.locator('.offline-banner').count()) === 0, 'aviso de offline some ao voltar a conexão');
+
+  check(saveErrors.length === 0, `sem erros na persistência/retomada (${saveErrors.join(' | ') || 'nenhum'})`);
+  await saveContext.close();
+
+  // 15. Sem erros de console/página
   check(pageErrors.length === 0, `sem erros de página (${pageErrors.join(' | ') || 'nenhum'})`);
   check(consoleErrors.length === 0, `sem erros inesperados de console (${consoleErrors.join(' | ') || 'nenhum'})`);
 
