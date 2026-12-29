@@ -70,6 +70,7 @@ interface SaveIssue {
 interface EtapaEmExecucao {
   turnId: string;
   etapa: 'leitura' | 'desfecho';
+  token: number;
 }
 
 function baixarArquivoJson(nome: string, conteudo: string): void {
@@ -174,6 +175,7 @@ export default function App() {
 
   const rollingTurnRef = useRef<string | null>(null);
   const runningStageRef = useRef<EtapaEmExecucao | null>(null);
+  const flowTokenRef = useRef(0);
   const campaignRef = useRef<CampaignSave | null>(campaign);
   const feedRef = useRef<HTMLDivElement>(null);
   const isCompact = useMediaQuery('(max-width: 1180px)');
@@ -196,6 +198,17 @@ export default function App() {
   const marcarEtapa = (stage: EtapaEmExecucao | null) => {
     runningStageRef.current = stage;
     setRunningStage(stage);
+  };
+
+  /**
+   * Só limpa a etapa que ainda é a mesma execução; uma resposta antiga que
+   * termina depois de a campanha ser substituída nunca apaga o fluxo novo.
+   */
+  const limparEtapa = (stage: EtapaEmExecucao) => {
+    if (runningStageRef.current !== stage) {
+      return;
+    }
+    marcarEtapa(null);
   };
 
   /**
@@ -300,13 +313,18 @@ export default function App() {
     estado: CampaignState,
     turnsAnteriores: ChronicleTurn[],
   ) {
-    marcarEtapa({ turnId: turno.id, etapa: 'desfecho' });
+    const token = flowTokenRef.current;
+    const estagio: EtapaEmExecucao = { turnId: turno.id, etapa: 'desfecho', token };
+    marcarEtapa(estagio);
     try {
       const desfecho = await executarEtapaDesfecho(deps, {
         turn: turno,
         estado,
         turnsAnteriores,
       });
+      if (flowTokenRef.current !== token) {
+        return;
+      }
       const transcricao = currentTurns().map((item) =>
         item.id === desfecho.turn.id ? desfecho.turn : item,
       );
@@ -316,7 +334,7 @@ export default function App() {
         announce('Desfecho narrado pelo Mestre.');
       }
     } finally {
-      marcarEtapa(null);
+      limparEtapa(estagio);
     }
   }
 
@@ -332,18 +350,23 @@ export default function App() {
     turnsAnteriores: ChronicleTurn[],
     estadoInicial: CampaignState,
   ) {
+    const token = flowTokenRef.current;
     const deps = criarDependencias(config, campaignRef.current);
     let turno = turnoInicial;
     let estado = estadoInicial;
 
     if (turno.phase === 'pendente-leitura') {
-      marcarEtapa({ turnId: turno.id, etapa: 'leitura' });
+      const estagio: EtapaEmExecucao = { turnId: turno.id, etapa: 'leitura', token };
+      marcarEtapa(estagio);
       try {
         const leitura = await executarEtapaLeitura(deps, {
           turn: turno,
           estado,
           turnsAnteriores,
         });
+        if (flowTokenRef.current !== token) {
+          return;
+        }
         turno = leitura.turn;
         estado = leitura.estado;
         const transcricao = currentTurns().map((item) =>
@@ -370,10 +393,13 @@ export default function App() {
           return;
         }
       } finally {
-        marcarEtapa(null);
+        limparEtapa(estagio);
       }
     }
 
+    if (flowTokenRef.current !== token) {
+      return;
+    }
     await narrarDesfecho(deps, turno, estado, turnsAnteriores);
   }
 
@@ -627,6 +653,7 @@ export default function App() {
   }
 
   function resetChronicle() {
+    flowTokenRef.current += 1;
     rollingTurnRef.current = null;
     setRollingTurnId(null);
     marcarEtapa(null);

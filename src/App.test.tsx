@@ -14,7 +14,11 @@ import {
   turnoPendenteLeituraFixture,
   turnoPendenteRolagemFixture,
 } from './game/__fixtures__/saveFixture';
-import { SAVE_STORAGE_KEY } from './game/saveStore';
+import {
+  LIMITE_IMPORT_BYTES,
+  LIMITE_SAVE_BYTES,
+  SAVE_STORAGE_KEY,
+} from './game/saveStore';
 import { campaignSaveSchema, type CampaignSave } from './game/schema';
 import { pwaMock } from './test/pwaRegisterMock';
 
@@ -1493,6 +1497,34 @@ describe('App — campanha, backups e importação (Fase 1C)', () => {
     expect(saveGravado().id).toBe('partida-ativa-0002');
   });
 
+  it('rejeita backup válido acima de 1,5 MiB antes da prévia, preservando a campanha ativa', async () => {
+    const user = userEvent.setup();
+    window.localStorage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify(salvarFixture({ id: 'partida-ativa-0003' })),
+    );
+    render(<App />);
+    await user.click(screen.getByRole('button', { name: 'Campanha' }));
+    const dialog = screen.getByRole('dialog', { name: 'Campanha e backups' });
+    const grande = structuredClone(saveV1Fixture);
+    grande.conteudo.conteudo.mundo.manifesto.sinopse = 'x'.repeat(LIMITE_SAVE_BYTES - 1000);
+    const json = JSON.stringify(grande);
+    const bytes = new TextEncoder().encode(json).length;
+    expect(bytes).toBeGreaterThan(LIMITE_SAVE_BYTES);
+    expect(bytes).toBeLessThan(LIMITE_IMPORT_BYTES);
+
+    await user.upload(
+      within(dialog).getByLabelText('Escolher arquivo de backup'),
+      new File([json], 'grande.json', { type: 'application/json' }),
+    );
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/limite de 1,5 MiB/);
+    expect(
+      within(dialog).queryByRole('heading', { name: 'Confirmar importação' }),
+    ).not.toBeInTheDocument();
+    expect(saveGravado().id).toBe('partida-ativa-0003');
+  });
+
   it('fecha o painel de campanha com Esc e devolve o foco ao gatilho', async () => {
     const user = userEvent.setup();
     render(<App />);
@@ -1502,6 +1534,92 @@ describe('App — campanha, backups e importação (Fase 1C)', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(trigger).toHaveFocus();
+  });
+});
+
+describe('App — substituição de campanha durante fluxo ativo (1C)', () => {
+  it('descarta leitura antiga ao importar backup e não limpa a etapa de um novo turno', async () => {
+    const user = userEvent.setup();
+    seedSession();
+    fixarDados(2);
+    const leituraAntiga = deferred<Response>();
+    const leituraNova = deferred<Response>();
+    const fetchMock = stubGemini((_etapa, _init, chamada) => {
+      if (chamada === 1) {
+        return leituraAntiga.promise;
+      }
+      if (chamada === 2) {
+        return leituraNova.promise;
+      }
+      return geminiHttpResponse(VALID_OUTCOME);
+    });
+    const decisaoAntiga = { ...VALID_DECISION_NO_TEST, narracao: 'Narração antiga que não pode vingar.' };
+    const decisaoNova = { ...VALID_DECISION_NO_TEST, narracao: 'Narração nova da Bruna.' };
+
+    render(<App />);
+    await createViajante(user);
+    await enviarAcao(user, 'Ação da campanha antiga.');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(screen.getByText('O Mestre está lendo a cena')).toBeInTheDocument();
+
+    const baseImportada = salvarFixture({
+      id: 'partida-importada-0001',
+      atualizadaEm: '2026-12-27T09:15:00.000Z',
+      transcricao: [turnoCompletoSemTesteFixture],
+    });
+    const importada = campaignSaveSchema.parse({
+      ...baseImportada,
+      estado: {
+        ...baseImportada.estado,
+        personagem: { ...baseImportada.estado.personagem, nome: 'Bruna' },
+      },
+    });
+    await user.click(screen.getByRole('button', { name: 'Campanha' }));
+    const dialog = screen.getByRole('dialog', { name: 'Campanha e backups' });
+    await user.upload(
+      within(dialog).getByLabelText('Escolher arquivo de backup'),
+      new File([JSON.stringify(importada)], 'backup.json', { type: 'application/json' }),
+    );
+    await within(dialog).findByRole('heading', { name: 'Confirmar importação' });
+    await user.click(within(dialog).getByRole('button', { name: 'Substituir campanha' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('heading', { name: 'Bruna' })).toBeInTheDocument();
+    expect(saveGravado().id).toBe('partida-importada-0001');
+
+    await enviarAcao(user, 'Ação da campanha nova.');
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(screen.getByText('O Mestre está lendo a cena')).toBeInTheDocument();
+    expect(saveGravado().transcricao).toHaveLength(2);
+    expect(saveGravado().transcricao[1]?.phase).toBe('pendente-leitura');
+
+    await act(async () => {
+      leituraAntiga.resolve(geminiHttpResponse(decisaoAntiga));
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole('heading', { name: 'Bruna' })).toBeInTheDocument();
+    expect(screen.getByText('O Mestre está lendo a cena')).toBeInTheDocument();
+    expect(screen.queryByText('Leitura em pausa')).not.toBeInTheDocument();
+    const salvoIntermediario = saveGravado();
+    expect(salvoIntermediario.id).toBe('partida-importada-0001');
+    expect(salvoIntermediario.estado.personagem.nome).toBe('Bruna');
+    expect(salvoIntermediario.transcricao).toHaveLength(2);
+    expect(salvoIntermediario.transcricao[1]?.phase).toBe('pendente-leitura');
+    expect(prosaContem(/Narração antiga que não pode vingar/)).toBe(false);
+
+    await act(async () => {
+      leituraNova.resolve(geminiHttpResponse(decisaoNova));
+    });
+    await aguardarProsa(/Narração nova da Bruna/);
+    expect(screen.getByRole('heading', { name: 'Bruna' })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      const salvo = saveGravado();
+      expect(salvo.transcricao[1]?.phase).toBe('completa');
+      expect(salvo.transcricao[1]?.decision?.narracao).toContain('Narração nova da Bruna');
+    });
   });
 });
 

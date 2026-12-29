@@ -334,6 +334,24 @@ describe('saveStore — exportar e importar', () => {
     const porTamanhoDeclarado = importarSave('{}', { tamanhoBytes: LIMITE_IMPORT_BYTES + 1 });
     expect(porTamanhoDeclarado.status).toBe('grande_demais');
   });
+
+  it('recusa save válido acima de 1,5 MiB (limite de gravação) mesmo cabendo no limite bruto de 2 MiB', () => {
+    const grande = structuredClone(campaignSaveSchema.parse(saveV1Fixture));
+    grande.conteudo.conteudo.mundo.manifesto.sinopse = 'x'.repeat(LIMITE_SAVE_BYTES - 1000);
+    const json = JSON.stringify(grande);
+    const bytes = new TextEncoder().encode(json).length;
+    expect(bytes).toBeGreaterThan(LIMITE_SAVE_BYTES);
+    expect(bytes).toBeLessThan(LIMITE_IMPORT_BYTES);
+
+    const resultado = importarSave(json);
+
+    expect(resultado.status).toBe('grande_demais');
+    if (resultado.status === 'grande_demais') {
+      expect(resultado.bytes).toBe(bytes);
+      expect(resultado.limite).toBe(LIMITE_SAVE_BYTES);
+      expect(resultado.mensagem).toMatch(/1,5 MiB/);
+    }
+  });
 });
 
 describe('compactarTurnos — resumo determinístico', () => {

@@ -336,7 +336,23 @@ export function importarSave(
     };
   }
 
-  return interpretarTextoDeSave(conteudo);
+  const resultado = interpretarTextoDeSave(conteudo);
+  if (resultado.status !== 'ok') {
+    return resultado;
+  }
+
+  const bytesSave = medirBytes(JSON.stringify(resultado.save));
+  if (bytesSave > LIMITE_SAVE_BYTES) {
+    return {
+      status: 'grande_demais',
+      bytes: bytesSave,
+      limite: LIMITE_SAVE_BYTES,
+      mensagem:
+        'O backup ultrapassa o limite de 1,5 MiB para uso como campanha ativa e não foi importado.',
+    };
+  }
+
+  return resultado;
 }
 
 function normalizarTextoCompacto(texto: string): string {
