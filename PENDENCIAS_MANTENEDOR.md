@@ -4,7 +4,7 @@
 
 **Como usar:** cada item tem Prioridade (P1 = bloqueia o andamento, P2 = importante, P3 = opcional/contínuo), a ação esperada de você, o motivo e o critério de encerramento. Itens marcados **Portão V** exigem chaves reais e site publicado — nenhum teste automatizado os substitui.
 
-> **Contexto em 2026-12-26:** as Fases 1A, 1A.1, 1B, **1B.2** (rolagem interativa, `D-029`), **1B.3** (destaque narrativo local, `D-030`), **1B.1** (assistência de IA opcional na criação e catálogo OpenRouter, `D-031`/`D-032`) e **1B.4** (ajustes de criação e rolagem, `D-033` — sorteios, “Criar classe” único, steppers de atributos e rolagem em 4 estágios com total/margem/veredito) foram concluídas. A próxima entrega técnica é a **1C** (saves) e depois **1D** (0.2.0). O Portão V segue **parcial/pendente** e é obrigatório antes da 1D e de qualquer divulgação pública — e inclui a validação ao vivo do turno v2 com rolagem interativa/revelação em 4 estágios (pausa → “Rolar D20” → dado → modificador → total → veredito → desfecho), do modo econômico (1 chamada, completa ao rolar), do destaque narrativo/legenda (1B.2/1B.3), dos ajustes 1B.4, da **assistência de criação (1B.1, item 19)** e a **revalidação ao vivo dos 6 presets do catálogo OpenRouter (`D-031`)**.
+> **Contexto em 2026-12-28:** as Fases 1A, 1A.1, 1B, **1B.2** (rolagem interativa, `D-029`), **1B.3** (destaque narrativo local, `D-030`), **1B.1** (assistência de IA opcional na criação e catálogo OpenRouter, `D-031`/`D-032`), **1B.4** (ajustes de criação e rolagem, `D-033` — sorteios, “Criar classe” único, steppers de atributos e rolagem em 4 estágios com total/margem/veredito) e **1C** (persistência e retomada, `D-034` a `D-037` — save v1 congelado, autosave síncrono, retomada sem IA, Campanha e backups com exportar/importar, compactação com aviso e PWA `prompt`) foram concluídas. A próxima entrega técnica é a **1D** (0.2.0). O Portão V segue **parcial/pendente** e é obrigatório antes da 1D e de qualquer divulgação pública — e inclui a validação ao vivo do turno v2 com rolagem interativa/revelação em 4 estágios (pausa → “Rolar D20” → dado → modificador → total → veredito → desfecho), do modo econômico (1 chamada, completa ao rolar), do destaque narrativo/legenda (1B.2/1B.3), dos ajustes 1B.4, da **assistência de criação (1B.1, item 19)**, a **revalidação ao vivo dos 6 presets do catálogo OpenRouter (`D-031`)** e os **fluxos da 1C ao vivo** (retomar sem IA; 429 na etapa 2 → reload → retry sem rerolar; exportar → limpar storage → importar; offline via SW instalado; banner de atualização só ao aceitar).
 
 ---
 
@@ -84,6 +84,21 @@
 
 ---
 
+### P1-7. Portão V — Validar ao vivo os fluxos de persistência e retomada (1C, item 10)
+**Onde está registrado:** `docs/PROVEDORES.md` §4 (checklist 1C) e §4.1 (“Ainda pendente”), `docs/ROADMAP.md` §4 (item 10) e §3.2.
+
+**Ação esperada de você:** no site publicado, com chave real (Gemini ou OpenRouter):
+- **Retomada sem IA:** criar uma campanha, jogar pelo menos um turno, **recarregar a página** (e fechar/reabrir a aba) e conferir que crônica, ficha, relações e estado voltam iguais, com o indicador “Salvo às HH:MM”, sem nenhuma chamada automática de IA ao abrir.
+- **Pendências:** interromper um turno em `pendente-leitura` (ex.: recarregar antes da leitura/ao fechar durante a leitura), em `pendente-rolagem` (antes de clicar “Rolar D20”) e em `pendente-desfecho` (forçar um 429 real na etapa 2 → recarregar). Conferir “Continuar leitura”, “Rolar D20” local e “Tentar novamente” reusando a mesma `ResolucaoTeste` — sem rerolar dados nem reaplicar efeitos (no 429, o retry deve fazer só 1 chamada adicional).
+- **Exportar/importar:** clicar em **Campanha → Exportar backup**, conferir o arquivo `vigilia-<id>-<AAAA-MM-DD>.json` sem a chave, limpar o storage do site, importar o arquivo (prévia de mundo/aventura/personagem/data + confirmação) e ver a campanha restaurada; testar também um arquivo adulterado/inválido e confirmar a recusa clara sem substituir a partida.
+- **Offline e PWA:** com o service worker instalado, abrir o app offline, ler a crônica e retomar a campanha salva; tentar enviar uma ação e conferir o aviso de rede. Com uma nova versão publicada, confirmar que o banner de atualização aparece, fica bloqueado durante um turno/fluxo ativo e só recarrega ao clicar “Atualizar agora” (“Depois” dispensa sem atualizar).
+
+**Motivo:** a 1C foi validada por testes unitários e E2E locais com storage e recarga reais, mas nenhum teste automatizado prova esses fluxos na origem publicada, com chaves reais, service worker instalado e um 429 real.
+
+**Critério de encerramento:** linhas 1C do checklist de `PROVEDORES.md` §4 marcadas `[x]` e resultados datados registrados em §4.1.
+
+---
+
 ## P2 — Importantes para o andamento (fazer antes da Fase 4 / lançamento público)
 
 ### P2-1. Portão V — Catálogo OpenRouter ampliado (`D-031`): revalidar ao vivo os 6 presets
@@ -147,14 +162,14 @@
 
 | ID | O que é | Onde registrado | Impacto se não tratado | Quando pode exigir sua ação |
 |----|---------|-----------------|------------------------|-----------------------------|
-| T-03 | Histórico limitado (6 entradas / 420 + 1400 caracteres); sem resumo de campanha por IA | ROADMAP §3.4 | Perda de continuidade em campanhas longas | Resumo de campanha (Q-009) em 1C/2 |
-| T-04 | `transcricao` do save ainda é rasa; `ResolucaoTeste`/metadados vivem só no turno em memória; revelação e destaque são só apresentação (não persistem) | ROADMAP §3.4 | Sem persistência de turno/rolagem no save | 1C (transcrição rica e persistência) |
-| T-09 | Service worker `autoUpdate` pode recarregar a aba durante o uso | ROADMAP §3.4 | Pode interromper um turno em andamento na 1C+ | Fase 1C (coordenar com autosave) |
-| T-12 | Validação ao vivo parcial (turnos v1); falta validar turno v2 com rolagem interativa/revelação (1B.2), modo econômico, destaque/legenda (1B.3), assistência de criação (1B.1, item 19) e revalidar os 6 presets OpenRouter do catálogo `D-031`; catálogo pode envelhecer | ROADMAP §3.4 | “Testar conexão”/turno pode falhar para presets específicos | Portão V (contínuo + P1-1 a P1-6) |
+| T-03 | Histórico limitado (6 entradas / 420 + 1400 caracteres); sem resumo de campanha por IA | ROADMAP §3.4 | Perda de continuidade em campanhas longas | **Parcial na 1C**: compactação determinística (`Q-009`) com `resumo` ≤ 12k; resumo por IA (`Q-014`) segue na Fase 2 |
+| T-04 | `transcricao` do save ainda é rasa; `ResolucaoTeste`/metadados vivem só no turno em memória; revelação e destaque são só apresentação (não persistem) | ROADMAP §3.4 | Sem persistência de turno/rolagem no save | **Resolvida na 1C (`D-034`)**: save v1 com transcrição rica (`chronicleTurnSchema` com `ResolucaoTeste`/erro/metadados) e pendências persistidas; revelação e destaque continuam só apresentação |
+| T-09 | Service worker `autoUpdate` pode recarregar a aba durante o uso | ROADMAP §3.4 | Pode interromper um turno em andamento na 1C+ | **Resolvida na 1C (`D-037`)**: `registerType: 'prompt'` + `UpdateBanner` bloqueado durante fluxo ativo; só recarrega ao aceitar; reavaliar na Fase 4 |
+| T-12 | Validação ao vivo parcial (turnos v1); falta validar turno v2 com rolagem interativa/revelação (1B.2), modo econômico, destaque/legenda (1B.3), assistência de criação (1B.1, item 19), fluxos 1C ao vivo (item 10: retomar sem IA, 429 na etapa 2 → reload → retry, exportar/importar, offline via SW, banner só ao aceitar) e revalidar os 6 presets OpenRouter do catálogo `D-031`; catálogo pode envelhecer | ROADMAP §3.4 | “Testar conexão”/turno pode falhar para presets específicos | Portão V (contínuo + P1-1 a P1-7) |
 | T-21 | Assistência de IA na criação (1B.1) depende de chave/rede e de o modelo seguir o contrato JSON (1 reparo; depois `invalid_response` próprio); propostas de classe/kit são texto da IA, não cânone nem mecânica | ROADMAP §3.4 | Sem chave/offline ou com modelo instável, o jogador preenche manualmente/usa o fallback local; texto varia entre modelos | Fallback sempre disponível; Portão V (item 19) |
 | T-14 | E2E não roda no CI; só local | ROADMAP §3.4 | Regressões de fluxo só aparecem se rodado localmente | Fase 4 (avaliar CI) |
 | T-16 | Licença não definida | ROADMAP §3.4 / Q-013 | Impede publicação como open source | Fase 4 (P2-2 acima) |
-| T-17 | Sem resumo de campanha gerado/armazenado | ROADMAP §3.4 | Continuidade longa depende do histórico limitado | 1C/2 (modo econômico e orçamento 1–2 chamadas já entregues na 1B) |
+| T-17 | Sem resumo de campanha gerado por IA (há resumo determinístico em `resumo` desde a 1C) | ROADMAP §3.4 | Continuidade longa depende do histórico limitado | **Parcial na 1C** (`D-035`: `compactarTurnos`/`resumo` determinístico com aviso); resumo por IA (`Q-014`) na Fase 2 |
 | T-18 | Cobertura de acessibilidade limitada | ROADMAP §3.4 | Barreiras de a11y podem passar despercebidas | Fase 4 |
 | T-20 | Classe personalizada (com kit narrativo `armasIniciais`/`magiasIniciais`, sem efeito mecânico) e companheiro são narrativos; IA assistida entregue na 1B.1 (`D-032`) como opcional e sem gerar mecânica | ROADMAP §3.4 / Q-015 | Jogador pode esperar mecânica própria de classe/kit/companheiro ou que a IA altere a ficha | Fases 2/3 (mecânica própria e kit com efeito) |
 | R-21 | Conteúdo de classe/kit gerado por IA ser confundido com mecânica ou aplicado por acidente | ROADMAP §14 | Jogador pode aceitar uma proposta pensando que é regra | Mitigado na 1B.1 (campos narrativos, `pacoteId` validado, preview + confirmação explícita, testes/E2E); validação ao vivo no item 19 |
@@ -180,6 +195,6 @@ _Resolvidas na 1B:_ T-02 (prompt hardcoded) e T-06 (perícia em texto livre) —
 1. Você me questiona sobre o item (ou eu trago quando for relevante).
 2. Você executa a ação que só você pode fazer (chave real, teste ao vivo, decisão de conteúdo/licença).
 3. Eu executo a parte técnica: ajusto código/testes/docs, registro o resultado datado, rodo `typecheck`, `test`, `build` e `test:e2e`, atualizo `PROVEDORES.md` §4/§4.1 e `ROADMAP.md` §4, e commito.
-4. Quando todas as P1 e P2 estiverem encerradas, o Portão V atinge o critério de saída e podemos fechar a Fase 1D (0.2.0) e seguir para a divulgação pública. A Fase **1B.1** (IA assistida na criação + catálogo OpenRouter) foi concluída em 2026-12-25; **1C** (saves) e **1D** (consolidação) vêm em seguida, com o Portão V obrigatório antes da 1D.
+4. Quando todas as P1 e P2 estiverem encerradas, o Portão V atinge o critério de saída e podemos fechar a Fase 1D (0.2.0) e seguir para a divulgação pública. A Fase **1B.1** (IA assistida na criação + catálogo OpenRouter) foi concluída em 2026-12-25; a **1C** (persistência e retomada, `D-034` a `D-037`) foi concluída em 2026-12-28; a **1D** (consolidação, 0.2.0) vem em seguida, com o Portão V obrigatório antes da 1D.
 
 **Não há push automático:** qualquer deploy no GitHub Pages só acontece com seu pedido explícito de push para `main` (o workflow `.github/workflows/deploy.yml` dispara no push).
