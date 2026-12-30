@@ -29,6 +29,11 @@ afterEach(() => {
 
 type User = ReturnType<typeof userEvent.setup>;
 
+function valorAtributo(rotulo: string): Element | null {
+  const nome = screen.getByText(rotulo, { selector: '.attribute-name' });
+  return nome.closest('.attribute-row')?.querySelector('.attribute-value') ?? null;
+}
+
 const CLASSES = placeholderWorld.classesBase;
 const GUERREIRO = CLASSES.find((classe) => classe.id === 'guerreiro')!;
 const BATEDOR = CLASSES.find((classe) => classe.id === 'batedor')!;
@@ -499,7 +504,7 @@ describe('CharacterCreation — wizard em 6 passos', () => {
       car: 'Carisma',
     };
     for (const [atributo, valor] of Object.entries(esperadoAutomatico)) {
-      expect(screen.getByLabelText(`Valor de ${rotulosAtributos[atributo]}`)).toHaveTextContent(
+      expect(valorAtributo(rotulosAtributos[atributo] ?? atributo)).toHaveTextContent(
         String(valor),
       );
     }
@@ -516,35 +521,35 @@ describe('CharacterCreation — wizard em 6 passos', () => {
     expect(within(preview).getByRole('group', { name: 'Iniciativa: +2' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Diminuir Força' }));
-    expect(screen.getByLabelText('Valor de Força')).toHaveTextContent('14');
-    expect(screen.getByLabelText('Valor de Destreza')).toHaveTextContent('15');
+    expect(valorAtributo('Força')).toHaveTextContent('14');
+    expect(valorAtributo('Destreza')).toHaveTextContent('15');
     expect(within(revisao).getByText('Ajuste manual ativo')).toBeInTheDocument();
     const statusTroca = screen.getByRole('status');
     expect(statusTroca).toHaveTextContent('Força: 15 → 14');
     expect(statusTroca).toHaveTextContent('Destreza: 14 → 15');
 
     await user.click(screen.getByRole('button', { name: 'Diminuir Força' }));
-    expect(screen.getByLabelText('Valor de Força')).toHaveTextContent('13');
-    expect(screen.getByLabelText('Valor de Constituição')).toHaveTextContent('14');
-    expect(screen.getByLabelText('Valor de Destreza')).toHaveTextContent('15');
+    expect(valorAtributo('Força')).toHaveTextContent('13');
+    expect(valorAtributo('Constituição')).toHaveTextContent('14');
+    expect(valorAtributo('Destreza')).toHaveTextContent('15');
 
     await user.click(screen.getByRole('button', { name: 'Aumentar Força' }));
-    expect(screen.getByLabelText('Valor de Força')).toHaveTextContent('14');
-    expect(screen.getByLabelText('Valor de Constituição')).toHaveTextContent('13');
+    expect(valorAtributo('Força')).toHaveTextContent('14');
+    expect(valorAtributo('Constituição')).toHaveTextContent('13');
 
     await user.click(screen.getByRole('button', { name: 'Aumentar Carisma' }));
-    expect(screen.getByLabelText('Valor de Carisma')).toHaveTextContent('10');
-    expect(screen.getByLabelText('Valor de Sabedoria')).toHaveTextContent('8');
+    expect(valorAtributo('Carisma')).toHaveTextContent('10');
+    expect(valorAtributo('Sabedoria')).toHaveTextContent('8');
 
     await user.click(screen.getByRole('button', { name: 'Restaurar automática' }));
-    expect(screen.getByLabelText('Valor de Força')).toHaveTextContent('15');
-    expect(screen.getByLabelText('Valor de Destreza')).toHaveTextContent('14');
-    expect(screen.getByLabelText('Valor de Carisma')).toHaveTextContent('8');
+    expect(valorAtributo('Força')).toHaveTextContent('15');
+    expect(valorAtributo('Destreza')).toHaveTextContent('14');
+    expect(valorAtributo('Carisma')).toHaveTextContent('8');
     expect(within(revisao).getByText('Distribuição automática')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Aumentar Carisma' })).toBeEnabled();
 
     await user.click(screen.getByRole('button', { name: 'Diminuir Força' }));
-    expect(screen.getByLabelText('Valor de Força')).toHaveTextContent('14');
+    expect(valorAtributo('Força')).toHaveTextContent('14');
     await user.click(screen.getByRole('button', { name: 'Iniciar aventura' }));
 
     expect(onComplete).toHaveBeenCalledTimes(1);

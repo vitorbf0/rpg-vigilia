@@ -21,8 +21,8 @@ export function BrandMark({ size = 40, className }: BrandMarkProps) {
       width={size}
       height={size}
       viewBox="0 0 64 64"
-      role="img"
-      aria-label="Símbolo da Vigília"
+      aria-hidden="true"
+      focusable="false"
       className={className}
     >
       <defs>

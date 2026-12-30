@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import type { WorldPack } from '../content/schema';
 import { NOTA_RELACAO_INICIAL } from '../game/campaign';
 import type { CharacterSheet } from '../game/character';
@@ -70,9 +70,32 @@ export function SheetPanel({
   onNewCharacter,
 }: SheetPanelProps) {
   const panelRef = useRef<HTMLElement>(null);
+  const sheetTabRef = useRef<HTMLButtonElement>(null);
+  const relationsTabRef = useRef<HTMLButtonElement>(null);
   const [tab, setTab] = useState<SheetTab>('sheet');
   const active = isCompact && isOpen;
   useDialogBehavior(active, panelRef, onClose);
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const abas: SheetTab[] = ['sheet', 'relations'];
+    const atual = abas.indexOf(tab);
+    let proxima: SheetTab | null = null;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      proxima = abas[(atual + 1) % abas.length]!;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      proxima = abas[(atual - 1 + abas.length) % abas.length]!;
+    } else if (event.key === 'Home') {
+      proxima = abas[0]!;
+    } else if (event.key === 'End') {
+      proxima = abas[abas.length - 1]!;
+    }
+    if (!proxima) {
+      return;
+    }
+    event.preventDefault();
+    setTab(proxima);
+    (proxima === 'sheet' ? sheetTabRef.current : relationsTabRef.current)?.focus();
+  }
 
   const derived = d20Medio.derivar(character);
   const hpPercent = Math.max(0, Math.min(100, (character.pvAtual / derived.pvMaximo) * 100));
@@ -98,13 +121,15 @@ export function SheetPanel({
     >
       <div className="sheet-shell">
         <div className="sheet-topbar">
-          <div className="sheet-tabs" role="tablist" aria-label="Ficha e relações">
+          <div className="sheet-tabs" role="tablist" aria-label="Ficha e relações" onKeyDown={handleTabKeyDown}>
             <button
               type="button"
               role="tab"
               id="tab-sheet"
+              ref={sheetTabRef}
               aria-selected={tab === 'sheet'}
               aria-controls="panel-sheet"
+              tabIndex={tab === 'sheet' ? 0 : -1}
               className={`sheet-tab ${tab === 'sheet' ? 'is-active' : ''}`}
               onClick={() => setTab('sheet')}
             >
@@ -115,8 +140,10 @@ export function SheetPanel({
               type="button"
               role="tab"
               id="tab-relations"
+              ref={relationsTabRef}
               aria-selected={tab === 'relations'}
               aria-controls="panel-relations"
+              tabIndex={tab === 'relations' ? 0 : -1}
               className={`sheet-tab ${tab === 'relations' ? 'is-active' : ''}`}
               onClick={() => setTab('relations')}
             >

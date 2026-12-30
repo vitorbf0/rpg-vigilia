@@ -76,6 +76,35 @@ describe('SheetPanel — ficha viva e relações', () => {
     expect(within(panel).getByText('Mapa rasgado do porto')).toBeInTheDocument();
   });
 
+  it('navega entre as abas com setas e mantém apenas a aba ativa no tab order', async () => {
+    const user = userEvent.setup();
+    const { panel } = renderSheet();
+    const ficha = within(panel).getByRole('tab', { name: 'Ficha' });
+    const relacoes = within(panel).getByRole('tab', { name: 'Relações' });
+
+    expect(ficha).toHaveAttribute('tabindex', '0');
+    expect(relacoes).toHaveAttribute('tabindex', '-1');
+
+    ficha.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(relacoes).toHaveFocus();
+    expect(relacoes).toHaveAttribute('aria-selected', 'true');
+    expect(ficha).toHaveAttribute('tabindex', '-1');
+    expect(within(panel).getByRole('tabpanel', { name: 'Relações' })).toBeInTheDocument();
+
+    await user.keyboard('{ArrowLeft}');
+    expect(ficha).toHaveFocus();
+    expect(ficha).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{End}');
+    expect(relacoes).toHaveFocus();
+    expect(relacoes).toHaveAttribute('aria-selected', 'true');
+
+    await user.keyboard('{Home}');
+    expect(ficha).toHaveFocus();
+    expect(ficha).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('mostra todos os NPCs como Desconhecido com a nota inicial, sem vazar segredos', async () => {
     const user = userEvent.setup();
     const { panel } = renderSheet();

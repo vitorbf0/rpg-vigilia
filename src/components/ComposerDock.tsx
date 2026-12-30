@@ -177,8 +177,9 @@ export function ComposerDock({
               {hint}
             </p>
             {draft.length > 480 && (
-              <span className="composer-count" aria-label={`${draft.length} de 600 caracteres`}>
-                {draft.length}/600
+              <span className="composer-count">
+                <span aria-hidden="true">{draft.length}/600</span>
+                <span className="sr-only">{draft.length} de 600 caracteres</span>
               </span>
             )}
             <button

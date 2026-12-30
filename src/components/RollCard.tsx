@@ -440,6 +440,14 @@ export function RollCard({
         )}
       </header>
 
+      {showSkip && (
+        <div className="roll-reveal-controls">
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => finishRef.current()}>
+            Pular animação
+          </button>
+        </div>
+      )}
+
       <dl className="roll-math">
         <div className="roll-fact">
           <dt>{resolution.dados.length > 1 ? 'Dados' : 'Dado'}</dt>
@@ -525,13 +533,6 @@ export function RollCard({
         </p>
       )}
 
-      {showSkip && (
-        <div className="roll-reveal-controls">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => finishRef.current()}>
-            Pular animação
-          </button>
-        </div>
-      )}
     </aside>
   );
 }

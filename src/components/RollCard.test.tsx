@@ -145,6 +145,18 @@ describe('RollCard — estático e revelação em quatro estágios', () => {
     );
   });
 
+  it('mantém “Pular animação” antes dos valores revelados para o controle não se deslocar entre estágios', () => {
+    const resolution = resolver([12]);
+    render(<RollCard resolution={resolution} mode="normal" revealing seed="turno-1" />);
+
+    const card = document.querySelector<HTMLElement>('.roll-card') as HTMLElement;
+    const pular = within(card).getByRole('button', { name: 'Pular animação' });
+    const valores = card.querySelector('.roll-math') as HTMLElement | null;
+
+    expect(valores).not.toBeNull();
+    expect(pular.compareDocumentPosition(valores as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('revela dado → modificador → total → veredito e chama onRevealEnd uma única vez', () => {
     vi.useFakeTimers();
     const onRevealEnd = vi.fn();

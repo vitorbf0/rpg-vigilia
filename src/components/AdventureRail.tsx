@@ -111,10 +111,10 @@ export function AdventureRail({
 
         <section className="phase-card" aria-labelledby="phase-title">
           <div className="phase-card-head">
-            <span className="phase-tag">Fase 1C</span>
-            <h3 id="phase-title">Persistência e retomada</h3>
+            <span className="phase-tag">Versão 0.2.0</span>
+            <h3 id="phase-title">Base da Fase 1</h3>
           </div>
-          <p className="phase-lead">O que já funciona nesta página:</p>
+          <p className="phase-lead">O que já funciona nesta versão:</p>
           <ul className="phase-checks">
             <li data-done="true">
               <span className="phase-check" aria-hidden="true">
@@ -153,7 +153,7 @@ export function AdventureRail({
           </p>
         </section>
 
-        <p className="rail-foot">Vigília 0.1.0 · Fase 1C — persistência e retomada</p>
+        <p className="rail-foot">Vigília 0.2.0 · Fase 1 — base consolidada</p>
       </div>
     </aside>
   );

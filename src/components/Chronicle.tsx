@@ -233,7 +233,7 @@ function TurnMetaLine({ meta, mode }: { meta: TurnMeta; mode: ChronicleTurn['mod
   const chamadas = meta.logicalCalls === 1 ? '1 chamada' : `${meta.logicalCalls} chamadas`;
 
   return (
-    <div className="master-meta" aria-label="Metadados da resposta">
+    <div className="master-meta" role="group" aria-label="Metadados da resposta">
       <span className="meta-validated">
         <IconShieldCheck aria-hidden="true" />
         JSON validado
@@ -420,7 +420,13 @@ export function Chronicle({
   const hasMasterProse = turns.some((turn) => Boolean(turn.decision || turn.outcome));
 
   return (
-    <div className="chronicle-feed" ref={feedRef} tabIndex={0} aria-label="Crônica da mesa de prova">
+    <div
+      className="chronicle-feed"
+      ref={feedRef}
+      role="region"
+      tabIndex={0}
+      aria-label="Crônica da mesa de prova"
+    >
       <div className="feed-inner">
         <header className="scene-head">
           <p className="scene-kind">

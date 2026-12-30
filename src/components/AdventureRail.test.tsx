@@ -41,7 +41,7 @@ function renderRail(
   return screen.getByRole('complementary', { name: 'Aventura e cenas' });
 }
 
-describe('AdventureRail — conteúdo do snapshot e fase 1C', () => {
+describe('AdventureRail - conteúdo do snapshot e versão 0.2.0', () => {
   it('mostra mundo, aventura e cena ativa vindos do snapshot salvo', () => {
     const bundle = bundleCustomizado();
     const cenaAtual = bundle.mundo.locais[1]!;
@@ -62,16 +62,16 @@ describe('AdventureRail — conteúdo do snapshot e fase 1C', () => {
     );
   });
 
-  it('troca o cartão para a Fase 1C com o check de campanha salva', () => {
+  it('mostra o cartão da versão 0.2.0 com o check de campanha salva', () => {
     const panel = renderRail({ campaignSaved: true, hasResolvedTest: true });
     const cartao = panel.querySelector('.phase-card') as HTMLElement;
 
-    expect(within(cartao).getByText('Fase 1C')).toBeInTheDocument();
+    expect(within(cartao).getByText('Versão 0.2.0')).toBeInTheDocument();
     expect(within(cartao).getByText('Campanha salva neste navegador')).toBeInTheDocument();
     expect(cartao.querySelectorAll('.phase-checks li')).toHaveLength(5);
     expect(cartao.querySelectorAll('.phase-checks li[data-done="true"]')).toHaveLength(5);
     expect(within(cartao).queryByText(/próxima subfase/)).not.toBeInTheDocument();
-    expect(panel.querySelector('.rail-foot')).toHaveTextContent('Fase 1C');
+    expect(panel.querySelector('.rail-foot')).toHaveTextContent('0.2.0');
   });
 
   it('marca o check de campanha salva como pendente quando o save falhou', () => {

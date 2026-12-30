@@ -1529,7 +1529,7 @@ export function CharacterCreation({
                           <IconInfo aria-hidden="true" />
                           <span>
                             Pacote provisório de nível 1 (draft). As habilidades de classe ainda são descritivas
-                            e não têm efeito mecânico nesta subfase.
+                            e não têm efeito mecânico nesta versão.
                           </span>
                         </p>
                       </div>
@@ -1760,10 +1760,8 @@ export function CharacterCreation({
                               >
                                 <span aria-hidden="true">−</span>
                               </button>
-                              <span
-                                className="attribute-value"
-                                aria-label={`Valor de ${atributo.label}`}
-                              >
+                              <span className="attribute-value">
+                                <span className="sr-only">Valor de {atributo.label}: </span>
                                 {valor === null ? '—' : valor}
                               </span>
                               <button
@@ -1779,12 +1777,12 @@ export function CharacterCreation({
                                 className={`attribute-mod ${
                                   modificador === null ? 'is-empty' : modificador < 0 ? 'is-negative' : ''
                                 }`}
-                                aria-label={
-                                  modificador === null
-                                    ? 'Modificador a definir'
-                                    : `Modificador ${formatarModificador(modificador)}`
-                                }
                               >
+                                <span className="sr-only">
+                                  {modificador === null
+                                    ? 'Modificador a definir: '
+                                    : 'Modificador: '}
+                                </span>
                                 {modificador === null ? '—' : formatarModificador(modificador)}
                               </span>
                             </div>
@@ -1971,8 +1969,8 @@ export function CharacterCreation({
             <p className="folio-memory-note">
               <IconInfo aria-hidden="true" />
               <span>
-                A ficha fica em memória nesta versão. Recarregar a página reinicia a criação; os saves entram
-                na Fase 1C.
+                Esta é só uma prévia da ficha. Ao iniciar a aventura, a campanha passa a ser salva
+                automaticamente neste navegador; recarregar durante a criação reinicia o formulário.
               </span>
             </p>
           </aside>

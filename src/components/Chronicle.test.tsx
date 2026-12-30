@@ -89,7 +89,28 @@ afterEach(() => {
   cleanup();
 });
 
-describe('Chronicle — destaque narrativo local (1B.3)', () => {
+describe('Chronicle - destaque narrativo local (1B.3)', () => {
+  it('expõe a crônica como região navegável e os metadados como grupo nomeado', () => {
+    renderChronicle([
+      turnoComNarracao({
+        meta: {
+          provider: 'gemini',
+          providerName: 'Google Gemini',
+          model: 'gemini-2.5-flash',
+          latencyMs: 1200,
+          repaired: false,
+          logicalCalls: 2,
+          leitura: { latencyMs: 600, repaired: false, logicalCalls: 1 },
+          desfecho: { latencyMs: 600, repaired: false, logicalCalls: 1 },
+        },
+      }),
+    ]);
+
+    expect(screen.getByRole('region', { name: 'Crônica da mesa de prova' })).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('group', { name: 'Metadados da resposta' }).length,
+    ).toBeGreaterThan(0);
+  });
   it('destaca entidades conhecidas na prosa do Mestre com categoria e preserva o texto original', () => {
     renderChronicle([turnoComNarracao()]);
 

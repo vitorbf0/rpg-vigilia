@@ -74,7 +74,7 @@ export function TopBar({
           </button>
         )}
 
-        <div className="brand" aria-label="Vigília — RPG narrativo solo">
+        <div className="brand">
           <BrandMark size={40} className="brand-mark" />
           <span className="brand-name">Vigília</span>
           <span className="brand-tagline">RPG narrativo solo</span>

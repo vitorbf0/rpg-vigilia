@@ -611,6 +611,589 @@ async function encerrarObservacaoRolagem(page) {
   });
 }
 
+/* ---------- Loop completo (F1D-01) ---------- */
+
+async function executarLoopCompleto(nome, viewport) {
+  const contexto = await browser.newContext({
+    viewport,
+    locale: 'pt-BR',
+    colorScheme: 'dark',
+    reducedMotion: 'no-preference',
+  });
+  await contexto.addInitScript(() => {
+    const original = Crypto.prototype.getRandomValues;
+    window.__vigiliaRolagens = 0;
+    Crypto.prototype.getRandomValues = function (array) {
+      if (array instanceof Uint32Array && array.length === 1) {
+        window.__vigiliaRolagens += 1;
+        array[0] = 9;
+        return array;
+      }
+      return original.call(this, array);
+    };
+  });
+
+  const page = await contexto.newPage();
+  const erros = [];
+  page.on('pageerror', (error) => erros.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      const text = message.text();
+      // O 429 do desfecho é provocado de propósito neste cenário.
+      if (!text.includes('status of 429')) {
+        erros.push(text);
+      }
+    }
+  });
+
+  const gemini = createGeminiMock();
+  await contexto.route('https://generativelanguage.googleapis.com/**', gemini.handler);
+
+  const rolagens = () => page.evaluate(() => window.__vigiliaRolagens ?? 0);
+  const prefs = () => page.evaluate(() => localStorage.getItem('vigilia.prefs.v1'));
+  const chaveSessao = () =>
+    page.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'));
+  const abrirConfiguracoes = async (nomeBotao) => {
+    await page.getByRole('button', { name: nomeBotao }).click();
+    const dialog = page.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+    await dialog.waitFor({ state: 'visible' });
+    return dialog;
+  };
+
+  await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await settleFonts(page);
+
+  // Criar personagem → cena inicial.
+  await page.getByRole('button', { name: 'Usar Viajante (Batedor)' }).click();
+  await page.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+  await page.evaluate(() => {
+    window.__vigiliaRolagens = 0;
+  });
+  check(
+    (await page.locator('.turn').count()) === 0 && gemini.calls.total === 0,
+    `${nome}: criar personagem abre a cena inicial sem chamar IA`,
+  );
+  check(
+    await page.locator('.opening').isVisible(),
+    `${nome}: abertura da cena inicial visível`,
+  );
+  await noHorizontalOverflow(page, `${nome}: mesa após criação`);
+
+  if (viewport.width < 1180) {
+    check(
+      (await page.getByRole('button', { name: 'Abrir painel da aventura' }).isVisible()) &&
+        (await page.getByRole('button', { name: 'Abrir ficha e relações' }).isVisible()),
+      `${nome}: gavetas da aventura e da ficha disponíveis no layout compacto`,
+    );
+    await page.getByRole('button', { name: 'Abrir ficha e relações' }).click();
+    const gavetaFicha = page.getByRole('dialog', { name: 'Ficha e relações' });
+    await gavetaFicha.waitFor({ state: 'visible' });
+    await page
+      .waitForFunction(
+        () => {
+          const painel = document.querySelector('#sheet-rail');
+          if (!painel) {
+            return false;
+          }
+          const caixa = painel.getBoundingClientRect();
+          return caixa.width > 0 && caixa.left >= -1 && caixa.right <= window.innerWidth + 1;
+        },
+        null,
+        { timeout: 2000 },
+      )
+      .catch(() => {});
+    const caixaGaveta = await gavetaFicha.boundingBox();
+    check(
+      caixaGaveta !== null && caixaGaveta.x >= -1 && caixaGaveta.x + caixaGaveta.width <= viewport.width + 1,
+      `${nome}: gaveta da ficha cabe na largura da tela`,
+    );
+    check(
+      await gavetaFicha.getByRole('heading', { name: 'Viajante' }).isVisible(),
+      `${nome}: ficha viva acessível pela gaveta`,
+    );
+    await page.keyboard.press('Escape');
+    await gavetaFicha.waitFor({ state: 'hidden' });
+    check(
+      (await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))) ===
+        'Abrir ficha e relações',
+      `${nome}: foco volta ao gatilho ao fechar a gaveta`,
+    );
+  } else {
+    check(
+      await page.getByRole('complementary', { name: 'Ficha e relações' }).isVisible(),
+      `${nome}: ficha viva visível na coluna lateral do desktop`,
+    );
+  }
+
+  // Configurar a chave só na sessão (sem “lembrar”).
+  const chaveFicticia = `AIza-loop-${nome}-ficticia`;
+  const configDialog = await abrirConfiguracoes('Configurar o Mestre de IA');
+  await page.locator('#api-key').fill(chaveFicticia);
+  await configDialog.getByRole('button', { name: 'Salvar e usar' }).click();
+  await configDialog.waitFor({ state: 'detached' });
+  check(gemini.calls.total === 0, `${nome}: salvar a chave não chama o provedor`);
+
+  // Ação sem teste → 1 chamada, 0 rolagens.
+  const chamadasInicio = gemini.calls.total;
+  const enviarAcao = async (texto) => {
+    await page.locator('#action-input').fill(texto);
+    await page.waitForFunction(() => {
+      const botao = document.querySelector('.send-button');
+      return botao instanceof HTMLButtonElement && !botao.disabled;
+    });
+    await page.locator('#action-input').press('Enter');
+  };
+  await enviarAcao('Sento no banco mais próximo e espero ela continuar.');
+  await waitForProseNoUltimoTurno(page, 'Você senta no banco mais próximo');
+  check(
+    (await page.locator('.turn').count()) === 1 &&
+      gemini.calls.total === chamadasInicio + 1 &&
+      (await rolagens()) === 0 &&
+      (await page.locator('.roll-card').count()) === 0,
+    `${nome}: ação sem teste conclui com 1 chamada e nenhuma rolagem`,
+  );
+
+  // Ação com teste → pausa, clique, revelação, desfecho.
+  const chamadasAntesTeste = gemini.calls.total;
+  await enviarAcao('Pergunto a Odila quem está pagando o dízimo.');
+  await waitForProseNoUltimoTurno(page, 'Odila limpa o balcão com um pano que já foi branco');
+  const botaoTeste = await waitForProposal(page, 'Percepção', 13);
+  check(
+    gemini.calls.total === chamadasAntesTeste + 1 && (await rolagens()) === 0,
+    `${nome}: ação com teste pausa antes de rolar e de chamar o desfecho`,
+  );
+  await botaoTeste.click();
+  const pularTeste = page.getByRole('button', { name: 'Pular animação' });
+  await pularTeste.waitFor({ state: 'visible', timeout: 2500 });
+  await pularTeste.click();
+  await waitForProseNoUltimoTurno(page, 'Você acompanha o gesto de Odila');
+  await page.locator('.master-meta').last().getByText('2 chamadas').waitFor({ state: 'visible' });
+  check(
+    gemini.calls.total === chamadasAntesTeste + 2 &&
+      (await rolagens()) === 1 &&
+      (await page.locator('.turn').count()) === 2,
+    `${nome}: ação com teste usa leitura + desfecho e rola exatamente uma vez`,
+  );
+  check(
+    await page.locator('.roll-card').last().getByText(/total 14 — Sucesso\./).isVisible(),
+    `${nome}: cartão de resultado exibe total e veredito do Ruleset`,
+  );
+  await settleFonts(page);
+  await screenshot(page, `20-loop-${nome}-mesa.png`);
+
+  // Modo econômico → 1 chamada, completa ao rolar.
+  await page.getByRole('button', { name: /Configurações do Mestre de IA/ }).click();
+  const economicoDialog = page.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+  await economicoDialog.waitFor({ state: 'visible' });
+  await economicoDialog.getByRole('checkbox', { name: /Modo econômico/ }).click();
+  await economicoDialog.getByRole('button', { name: 'Salvar e usar' }).click();
+  await economicoDialog.waitFor({ state: 'detached' });
+  check((await prefs()) === '{"modoEconomico":true}', `${nome}: modo econômico persiste em vigilia.prefs.v1`);
+  check(await page.locator('.mode-badge').isVisible(), `${nome}: selo de modo econômico visível`);
+
+  const chamadasAntesEconomia = gemini.calls.total;
+  const desfechosAntesEconomia = gemini.calls.outcomes;
+  await enviarAcao('Observo o salão e procuro quem esteja prestando atenção em mim.');
+  await waitForProseNoUltimoTurno(page, 'Você corre os olhos pelo salão');
+  const botaoEconomico = await waitForProposal(page, 'Percepção', 13);
+  check(
+    gemini.calls.total === chamadasAntesEconomia + 1 && (await rolagens()) === 1,
+    `${nome}: modo econômico pausa na proposta após uma chamada`,
+  );
+  await botaoEconomico.click();
+  const pularEconomico = page.getByRole('button', { name: 'Pular animação' });
+  await pularEconomico.waitFor({ state: 'visible', timeout: 2500 });
+  await pularEconomico.click();
+  await page.locator('.master-meta').last().getByText('1 chamada').waitFor({ state: 'visible', timeout: 15_000 });
+  check(
+    gemini.calls.total === chamadasAntesEconomia + 1 &&
+      gemini.calls.outcomes === desfechosAntesEconomia &&
+      (await rolagens()) === 2 &&
+      (await page.locator('.turn').count()) === 3,
+    `${nome}: modo econômico conclui ao rolar sem segunda chamada`,
+  );
+  check(
+    await page.locator('.roll-card').last().getByText(/Modo econômico: o Ruleset resolveu o teste/).isVisible(),
+    `${nome}: cartão do modo econômico explica que não houve narração separada`,
+  );
+
+  // Volta ao modo normal para o cenário de 429.
+  await page.getByRole('button', { name: /Configurações do Mestre de IA/ }).click();
+  const normalDialog = page.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+  await normalDialog.waitFor({ state: 'visible' });
+  await normalDialog.getByRole('checkbox', { name: /Modo econômico/ }).click();
+  await normalDialog.getByRole('button', { name: 'Salvar e usar' }).click();
+  await normalDialog.waitFor({ state: 'detached' });
+  check((await prefs()) === '{"modoEconomico":false}', `${nome}: modo econômico pode ser desligado`);
+
+  // 429 na etapa 2 → retry sem rerolar.
+  const chamadasAntesCota = gemini.calls.total;
+  const decisoesAntesCota = gemini.calls.decisions;
+  const desfechosAntesCota = gemini.calls.outcomes;
+  await enviarAcao('Peço a lista de nomes, mesmo sem saber da cota.');
+  await waitForProseNoUltimoTurno(page, 'Lista de nomes?');
+  const botaoCota = await waitForProposal(page, 'Persuasão', 13);
+  await botaoCota.click();
+  const pularCota = page.getByRole('button', { name: 'Pular animação' });
+  await pularCota.waitFor({ state: 'visible', timeout: 2500 });
+  await pularCota.click();
+  const erroCota = page.locator('.turn-error[role="alert"]');
+  await erroCota.waitFor({ state: 'visible', timeout: 10_000 });
+  const rolagensAntesRetry = await rolagens();
+  const chamadasAntesRetry = gemini.calls.total;
+  const textoErroCota = await erroCota.innerText();
+  check(
+    rolagensAntesRetry === 3 && /limite gratuito/i.test(textoErroCota),
+    `${nome}: 429 na etapa 2 mantém a rolagem já feita`,
+  );
+  check(
+    (await erroCota.innerText()).includes('O limite gratuito do Google Gemini foi atingido.'),
+    `${nome}: erro 429 exibido em pt-BR com orientação`,
+  );
+  await erroCota.getByRole('button', { name: 'Tentar novamente' }).click();
+  await waitForProseNoUltimoTurno(page, 'Odila solta o pano sobre o balcão e não responde');
+  check(
+    (await rolagens()) === rolagensAntesRetry &&
+      (await page.locator('.turn-error').count()) === 0 &&
+      gemini.calls.decisions === decisoesAntesCota + 1 &&
+      gemini.calls.outcomes === desfechosAntesCota + 2 &&
+      gemini.calls.total === chamadasAntesRetry + 1 &&
+      gemini.calls.total === chamadasAntesCota + 3,
+    `${nome}: retry refaz só o desfecho, sem rerolar nem repetir a leitura`,
+  );
+  check(
+    await page.locator('.roll-card').last().getByText(/total 9 — Falha\./).isVisible(),
+    `${nome}: cartão mantém o mesmo total após o retry`,
+  );
+  await page
+    .waitForFunction(
+      () => {
+        const bruto = localStorage.getItem('vigilia.save.active.v1');
+        return bruto ? JSON.parse(bruto)?.transcricao?.length === 4 : false;
+      },
+      null,
+      { timeout: 3000 },
+    )
+    .catch(() => {});
+
+  // Reload → retomada sem IA.
+  const chamadasAntesReload = gemini.calls.total;
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+  check(
+    (await page.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }).count()) === 0 &&
+      (await page.locator('.turn').count()) === 4 &&
+      (await page.locator('.roll-card').last().getByText(/total 9 — Falha\./).isVisible()),
+    `${nome}: reload retoma diretamente a campanha com os 4 turnos`,
+  );
+  const fichaAposReload = page.getByRole('complementary', { name: 'Ficha e relações' });
+  const fichaDesktopVisivel =
+    (await fichaAposReload.count()) > 0 && (await fichaAposReload.isVisible());
+  const fichaCompactaVisivel = await page
+    .getByRole('button', { name: 'Abrir ficha e relações' })
+    .isVisible();
+  check(
+    fichaDesktopVisivel || fichaCompactaVisivel,
+    `${nome}: retomada mantém acesso à ficha no layout do viewport`,
+  );
+  check(
+    (await page.locator('.save-status').innerText()).startsWith('Salvo às') &&
+      gemini.calls.total === chamadasAntesReload,
+    `${nome}: retomada exibe o save e não chama a IA automaticamente`,
+  );
+  await noHorizontalOverflow(page, `${nome}: mesa após retomada`);
+
+  // Exportar backup sem chave.
+  await page.getByRole('button', { name: 'Campanha' }).click();
+  const campanhaDialog = page.getByRole('dialog', { name: 'Campanha e backups' });
+  await campanhaDialog.waitFor({ state: 'visible' });
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    campanhaDialog.getByRole('button', { name: 'Exportar backup' }).click(),
+  ]);
+  const nomeBackup = download.suggestedFilename();
+  const textoBackup = readFileSync(await download.path(), 'utf8');
+  const backup = JSON.parse(textoBackup);
+  check(
+    /^vigilia-partida-[0-9a-f-]+-\d{4}-\d{2}-\d{2}\.json$/.test(nomeBackup) &&
+      backup.schemaVersion === 1 &&
+      backup.estado?.personagem?.nome === 'Viajante' &&
+      backup.transcricao?.length === 4 &&
+      backup.conteudo?.conteudo?.mundo?.manifesto?.titulo === 'Vale da Cinza' &&
+      backup.ruleset?.id === 'd20-medio',
+    `${nome}: backup exportado contém snapshot, estado e os 4 turnos`,
+  );
+  check(
+    !textoBackup.includes(chaveFicticia) &&
+      !textoBackup.includes('apiKey') &&
+      !textoBackup.includes('vigilia.ai.session.v1'),
+    `${nome}: backup não contém a chave de IA`,
+  );
+
+  // Limpar o storage e recarregar → volta à criação, sem campanha nem chave.
+  await page.evaluate(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page
+    .getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' })
+    .waitFor({ state: 'visible' });
+  check(
+    (await page.locator('.turn').count()) === 0 &&
+      (await page.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) === null,
+    `${nome}: limpar storage e recarregar volta à criação`,
+  );
+  await contexto.close();
+
+  // Importar em contexto limpo → retomada sem chave.
+  const contextoLimpo = await browser.newContext({
+    viewport,
+    locale: 'pt-BR',
+    colorScheme: 'dark',
+    reducedMotion: 'no-preference',
+  });
+  const paginaLimpa = await contextoLimpo.newPage();
+  const errosLimpos = [];
+  paginaLimpa.on('pageerror', (error) => errosLimpos.push(error.message));
+  paginaLimpa.on('console', (message) => {
+    if (message.type() === 'error') {
+      errosLimpos.push(message.text());
+    }
+  });
+  const geminiLimpo = createGeminiMock();
+  await contextoLimpo.route('https://generativelanguage.googleapis.com/**', geminiLimpo.handler);
+  await paginaLimpa.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await paginaLimpa.getByRole('heading', { name: 'Quem chega à Taberna do Corvo Torto?' }).waitFor({ state: 'visible' });
+  await paginaLimpa.getByRole('button', { name: 'Campanha' }).click();
+  const importarDialog = paginaLimpa.getByRole('dialog', { name: 'Campanha e backups' });
+  await importarDialog.waitFor({ state: 'visible' });
+  check(
+    (await paginaLimpa.evaluate(() => localStorage.getItem('vigilia.save.active.v1'))) === null &&
+      (await importarDialog.innerText()).includes('Nenhuma campanha ativa neste navegador'),
+    `${nome}: contexto limpo começa sem campanha ativa`,
+  );
+  await importarDialog.getByLabel('Escolher arquivo de backup').setInputFiles({
+    name: nomeBackup,
+    mimeType: 'application/json',
+    buffer: Buffer.from(textoBackup, 'utf8'),
+  });
+  await importarDialog.getByRole('heading', { name: 'Confirmar importação' }).waitFor({ state: 'visible' });
+  const previa = await importarDialog.innerText();
+  check(
+    previa.includes('Viajante') &&
+      previa.includes('Vale da Cinza') &&
+      previa.includes('O Dízimo de Cinza') &&
+      previa.includes('Confirmar importação'),
+    `${nome}: importação mostra prévia antes de confirmar`,
+  );
+  await settleFonts(paginaLimpa);
+  await screenshot(paginaLimpa, `21-loop-${nome}-importacao.png`);
+  await importarDialog.getByRole('button', { name: 'Abrir campanha importada' }).click();
+  await importarDialog.waitFor({ state: 'detached' });
+  await paginaLimpa.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+  check(
+    (await paginaLimpa.locator('.turn').count()) === 4 &&
+      (await paginaLimpa.locator('.player-action').first().innerText()).includes('Sento no banco') &&
+      (await paginaLimpa.locator('.master-prose').last().innerText()).includes('Odila solta o pano') &&
+      geminiLimpo.calls.total === 0,
+    `${nome}: campanha importada restaura os 4 turnos sem chamar IA`,
+  );
+  check(
+    (await paginaLimpa.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) === null &&
+      (await paginaLimpa.getByRole('button', { name: 'Configurar o Mestre de IA' }).isVisible()),
+    `${nome}: importação não restaura nem embute a chave de IA`,
+  );
+  const fichaImportada = paginaLimpa.getByRole('complementary', { name: 'Ficha e relações' });
+  if ((await fichaImportada.count()) > 0 && (await fichaImportada.isVisible())) {
+    check(
+      await fichaImportada.getByRole('heading', { name: 'Viajante' }).isVisible(),
+      `${nome}: campanha importada restaura a ficha viva`,
+    );
+  } else {
+    await paginaLimpa.getByRole('button', { name: 'Abrir ficha e relações' }).click();
+    const gaveta = paginaLimpa.getByRole('dialog', { name: 'Ficha e relações' });
+    await gaveta.waitFor({ state: 'visible' });
+    check(await gaveta.getByRole('heading', { name: 'Viajante' }).isVisible(), `${nome}: campanha importada restaura a ficha viva`);
+    await paginaLimpa.keyboard.press('Escape');
+    await gaveta.waitFor({ state: 'hidden' });
+  }
+  await noHorizontalOverflow(paginaLimpa, `${nome}: mesa após importação`);
+
+  // Remover chave → próxima ação pede configuração sem chamar o provedor.
+  await paginaLimpa.getByRole('button', { name: 'Configurar o Mestre de IA' }).click();
+  const configLimpo = paginaLimpa.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+  await configLimpo.waitFor({ state: 'visible' });
+  await paginaLimpa.locator('#api-key').fill(`AIza-import-${nome}-ficticia`);
+  await configLimpo.getByRole('button', { name: 'Salvar e usar' }).click();
+  await configLimpo.waitFor({ state: 'detached' });
+  await paginaLimpa.getByRole('button', { name: /Configurações do Mestre de IA/ }).click();
+  const removerDialog = paginaLimpa.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+  await removerDialog.waitFor({ state: 'visible' });
+  await removerDialog.getByRole('button', { name: 'Remover chave' }).click();
+  await removerDialog.waitFor({ state: 'detached' });
+  check(
+    (await paginaLimpa.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) === null &&
+      (await paginaLimpa.getByRole('button', { name: 'Configurar o Mestre de IA' }).isVisible()),
+    `${nome}: remover chave limpa a sessão e volta ao estado sem Mestre`,
+  );
+  await paginaLimpa.locator('.suggestions .suggestion').first().click();
+  const pendenteDialog = paginaLimpa.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+  await pendenteDialog.waitFor({ state: 'visible' });
+  check(
+    (await pendenteDialog.innerText()).includes('Sua ação será enviada ao salvar.') &&
+      geminiLimpo.calls.total === 0 &&
+      (await paginaLimpa.locator('.turn').count()) === 4,
+    `${nome}: sem chave, a ação fica pendente sem chamar o provedor`,
+  );
+  await paginaLimpa.keyboard.press('Escape');
+  await pendenteDialog.waitFor({ state: 'detached' });
+
+  check(erros.length === 0, `${nome}: sem erros de página/console no loop (${erros.join(' | ') || 'nenhum'})`);
+  check(errosLimpos.length === 0, `${nome}: sem erros de página/console na importação (${errosLimpos.join(' | ') || 'nenhum'})`);
+  await contextoLimpo.close();
+}
+
+/**
+ * F1D-02: verificação de reflow em 720×450 (equivalente a zoom 200% em 1440×900),
+ * foco visível por teclado, gaveta acessível e prefers-reduced-motion.
+ */
+async function verificarAcessibilidadeEReflow() {
+  const viewport = { width: 720, height: 450 };
+  const contexto = await browser.newContext({
+    viewport,
+    locale: 'pt-BR',
+    colorScheme: 'dark',
+    reducedMotion: 'reduce',
+  });
+  const page = await contexto.newPage();
+  const erros = [];
+  page.on('pageerror', (error) => erros.push(error.message));
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      erros.push(message.text());
+    }
+  });
+
+  await page.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await settleFonts(page);
+  await noHorizontalOverflow(page, 'reflow 720×450 (zoom 200%): criação');
+  const overflowCriacao = await page.evaluate(() => {
+    const area = document.querySelector('.creation');
+    return area ? { scroll: area.scrollWidth, client: area.clientWidth } : null;
+  });
+  check(
+    overflowCriacao !== null && overflowCriacao.scroll <= overflowCriacao.client + 1,
+    `reflow 720×450: área de criação sem overflow horizontal (${JSON.stringify(overflowCriacao)})`,
+  );
+
+  await page.keyboard.press('Tab');
+  const primeiroFoco = await page.evaluate(() => {
+    const el = document.activeElement;
+    if (!(el instanceof HTMLElement)) {
+      return null;
+    }
+    const estilo = getComputedStyle(el);
+    const caixa = el.getBoundingClientRect();
+    return {
+      classe: el.className,
+      outlineStyle: estilo.outlineStyle,
+      outlineWidth: estilo.outlineWidth,
+      visivel: caixa.width > 0 && caixa.height > 0,
+    };
+  });
+  check(
+    primeiroFoco?.classe === 'skip-link' &&
+      primeiroFoco.visivel &&
+      primeiroFoco.outlineStyle !== 'none' &&
+      parseFloat(primeiroFoco.outlineWidth) >= 1,
+    `reflow 720×450: primeiro Tab foca o link de pular com contorno visível (${JSON.stringify(primeiroFoco)})`,
+  );
+
+  let chegouViajante = false;
+  let focoViajante = null;
+  for (let i = 0; i < 20; i += 1) {
+    await page.keyboard.press('Tab');
+    const info = await page.evaluate(() => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLElement)) {
+        return null;
+      }
+      const estilo = getComputedStyle(el);
+      return {
+        texto: (el.textContent ?? '').trim(),
+        outlineStyle: estilo.outlineStyle,
+        outlineWidth: estilo.outlineWidth,
+      };
+    });
+    if (info && info.texto.startsWith('Usar Viajante (Batedor)')) {
+      chegouViajante = true;
+      focoViajante = info;
+      break;
+    }
+  }
+  check(chegouViajante, 'reflow 720×450: teclado alcança o atalho Viajante');
+  check(
+    focoViajante !== null &&
+      focoViajante.outlineStyle !== 'none' &&
+      parseFloat(focoViajante.outlineWidth) >= 1,
+    `reflow 720×450: foco visível no atalho Viajante (${JSON.stringify(focoViajante)})`,
+  );
+
+  await page.keyboard.press('Enter');
+  await page.getByRole('heading', { name: 'A Taberna do Corvo Torto' }).waitFor({ state: 'visible' });
+  await noHorizontalOverflow(page, 'reflow 720×450 (zoom 200%): mesa');
+  const overflowMesa = await page.evaluate(() => {
+    const area = document.querySelector('.chronicle-feed');
+    return area ? { scroll: area.scrollWidth, client: area.clientWidth } : null;
+  });
+  check(
+    overflowMesa !== null && overflowMesa.scroll <= overflowMesa.client + 1,
+    `reflow 720×450: crônica sem overflow horizontal (${JSON.stringify(overflowMesa)})`,
+  );
+
+  await page.getByRole('button', { name: 'Abrir ficha e relações' }).click();
+  const gaveta = page.getByRole('dialog', { name: 'Ficha e relações' });
+  await gaveta.waitFor({ state: 'visible' });
+  const caixaGaveta = await gaveta.boundingBox();
+  check(
+    caixaGaveta !== null &&
+      caixaGaveta.x >= -1 &&
+      caixaGaveta.x + caixaGaveta.width <= viewport.width + 1 &&
+      caixaGaveta.y >= -1 &&
+      caixaGaveta.y + caixaGaveta.height <= viewport.height + 1,
+    'reflow 720×450: gaveta da ficha cabe na tela',
+  );
+  await page.keyboard.press('Escape');
+  await gaveta.waitFor({ state: 'hidden' });
+
+  await page.getByRole('button', { name: 'Configurar o Mestre de IA' }).click();
+  const config = page.getByRole('dialog', { name: 'Sua chave, seu Mestre' });
+  await config.waitFor({ state: 'visible' });
+  const animacao = await config.evaluate((el) => {
+    const estilo = getComputedStyle(el);
+    return { duracao: estilo.animationDuration, nome: estilo.animationName };
+  });
+  check(
+    animacao.nome === 'none' || parseFloat(animacao.duracao) <= 0.01,
+    `reflow 720×450: prefers-reduced-motion desativa a animação do painel (${JSON.stringify(animacao)})`,
+  );
+  const caixaConfig = await config.boundingBox();
+  check(
+    caixaConfig !== null && caixaConfig.width <= viewport.width + 1,
+    'reflow 720×450: painel de configurações cabe na largura',
+  );
+  await page.keyboard.press('Escape');
+  await config.waitFor({ state: 'detached' });
+
+  check(
+    erros.length === 0,
+    `reflow 720×450: sem erros de página/console (${erros.join(' | ') || 'nenhum'})`,
+  );
+  await screenshot(page, '22-reflow-720x450-mesa.png');
+  await contexto.close();
+}
+
 /* ---------- Execução ---------- */
 
 let preview = null;
@@ -911,7 +1494,12 @@ async function run() {
     'revisão resume nome, gênero, aparência, história, companheiro e classe',
   );
   const valoresAtributos = () =>
-    page.locator('.attribute-value').evaluateAll((nos) => nos.map((no) => Number(no.textContent)));
+    page.locator('.attribute-value').evaluateAll((nos) =>
+      nos.map((no) => {
+        const match = (no.textContent ?? '').match(/\d+/);
+        return match ? Number(match[0]) : Number.NaN;
+      }),
+    );
   const valoresOrdenados = (valores) => [...valores].sort((a, b) => a - b).join(',');
   const atributosAntes = await valoresAtributos();
   check(
@@ -925,7 +1513,9 @@ async function run() {
   const linhasAtributos = await page.locator('.attribute-row').evaluateAll((linhas) =>
     linhas.map((linha) => ({
       nome: linha.querySelector('.attribute-name')?.textContent?.trim() ?? '',
-      valor: Number(linha.querySelector('.attribute-value')?.textContent),
+      valor: Number(
+        (linha.querySelector('.attribute-value')?.textContent ?? '').match(/\d+/)?.[0] ?? Number.NaN,
+      ),
     })),
   );
   const linhaMaxima = linhasAtributos.find((linha) => linha.valor === 15);
@@ -1194,8 +1784,8 @@ async function run() {
   check((await page.locator('.suggestions .suggestion').count()) === 3, 'três sugestões do Mestre');
   check(await page.getByRole('button', { name: /Pergunto a Odila o que há na sala dos fundos/ }).isVisible(), 'sugestões vêm do desfecho');
   check(await page.locator('.setup-card').count() === 0, 'cartão de configuração some após configurar');
-  check(await page.locator('.phase-card').getByText('Fase 1C').isVisible(), 'cartão de fase atualizado para Fase 1C');
-  check(await page.locator('.phase-checks li[data-done="true"]').count() === 5, 'checklist da Fase 1C completo');
+  check(await page.locator('.phase-card').getByText('Versão 0.2.0').isVisible(), 'cartão da versão 0.2.0 visível');
+  check(await page.locator('.phase-checks li[data-done="true"]').count() === 5, 'checklist da base da Fase 1 completo');
   check(
     ((await page.evaluate(() => sessionStorage.getItem('vigilia.ai.session.v1'))) ?? '').includes('AIza-chave-ficticia-de-teste'),
     'chave mantida apenas na sessão por padrão',
@@ -2297,6 +2887,12 @@ async function run() {
   check(consoleErrors.length === 0, `sem erros inesperados de console (${consoleErrors.join(' | ') || 'nenhum'})`);
 
   await context.close();
+
+  // 16. Loop completo em desktop, tablet e mobile (F1D-01)
+  await executarLoopCompleto('desktop', { width: 1440, height: 900 });
+  await executarLoopCompleto('tablet', { width: 820, height: 1180 });
+  await executarLoopCompleto('mobile', { width: 390, height: 844 });
+  await verificarAcessibilidadeEReflow();
 }
 
 try {
@@ -2306,7 +2902,10 @@ try {
   results.push({ condition: false, label: `execução interrompida: ${error instanceof Error ? error.message : String(error)}` });
 } finally {
   if (browser) {
-    await browser.close().catch(() => {});
+    await Promise.race([
+      browser.close().catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
   }
   if (preview) {
     preview.kill();
@@ -2320,5 +2919,6 @@ if (failed.length > 0) {
   for (const failure of failed) {
     console.error(` - ${failure.label}`);
   }
-  process.exitCode = 1;
 }
+// Encerra explicitamente: em alguns ambientes o Playwright deixa o processo vivo após os testes.
+process.exit(failed.length > 0 ? 1 : 0);
